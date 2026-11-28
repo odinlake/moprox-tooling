@@ -7,8 +7,10 @@
 # read all waited for "the next Polar ride", which in 2026-10-19..11-27 was 39+ days away. pull() is
 # a whole-store idempotent sync (skips files it holds); a quiet day costs 2 anonymous requests. Its
 # journal line ("WATTBIKE: N sessions, 0 new files") is the standing answer to "quiet or stalled",
-# and a closed route is a failed unit with its cause at err. Deliberately NOT a freshness lane: the
-# store cannot grow without a ride, so a lane would fire on every idle week.
+# and a closed bundle or user query is a failed unit with its cause at err. A refused files route
+# (and a failed serial window) is err with rc=0, by design: the user pass landed everything else,
+# the ride stays in sessions.json, and the next run retries the file. Deliberately NOT a freshness
+# lane: the store cannot grow without a ride, so a lane would fire on every idle week.
 [Unit]
 Description=moprox Wattbike Hub pull (daily whole-store sync, independent of Polar)
 After=network-online.target

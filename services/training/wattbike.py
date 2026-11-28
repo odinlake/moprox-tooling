@@ -347,6 +347,10 @@ def pull(dest=None):
 
     Returns (n_sessions, n_new_files, note). Raises on a route that is no longer open, so the
     caller can fall back; returns normally -- possibly with 0 new files -- when it worked.
+
+    A per-second file the files route refuses does NOT raise: the index is written anyway, naming
+    that ride, and the refusal appears in the note and in the journal at err. sessions.json is an
+    index of what the Hub holds, not a manifest of what raw/ holds.
     """
     dest = Path(dest or DEST)
     uid = _user_id()
@@ -402,12 +406,20 @@ def pull(dest=None):
                 if tmp.exists():
                     tmp.unlink()                 # a failed write leaves no litter behind
             new.append(p.name)
-    # Written last: the index is the thing other code reads, so it should never be ahead of
-    # the files it points at. Via tmp+replace, like the files above: write_text truncates in
-    # place, so a concurrent reader can read a PREFIX of it -- and the reader that matters is
-    # _stored_rows() in another pull, which on an unreadable index returns [] and so carries no
-    # `wattbike_recovered` row forward through the `kept` filter above, dropping a summary-only
-    # ride from the index for good.
+    # sessions.json is an INDEX of what the Hub holds, NOT a manifest of what raw/ holds. A row
+    # is written exactly as the Hub returned it even when the files route refused one of its
+    # files (`missed`), on purpose: dropping the row would lose the ride's summary, and the row
+    # is what `kept` above and _user_id() read. Such a file is retried by every later pull,
+    # because the loop above skips only files that exist. Readers must test for the file itself
+    # (private-data agents/coach/lib/wattbike.py has_raw()) and never infer it from the row
+    # (decided i-20261128-143721).
+    #
+    # Written last all the same, for the crash case only: a pull that dies mid-fetch leaves the
+    # old index rather than one naming files it never got to. Via tmp+replace, like the files
+    # above: write_text truncates in place, so a concurrent reader can read a PREFIX of it -- and
+    # the reader that matters is _stored_rows() in another pull, which on an unreadable index
+    # returns [] and so carries no `wattbike_recovered` row forward through the `kept` filter
+    # above, dropping a summary-only ride from the index for good.
     idx = dest / "sessions.json"
     itmp = _tmp_beside(idx)
     try:
@@ -434,13 +446,13 @@ def pull(dest=None):
     if missed:
         note += ", %d unreadable: %s" % (len(missed), ",".join(missed[:6]))
         # The note is a PRIORITY=6 success line, so until now a file the Hub refused reached the
-        # journal at no level at all -- and the index above has ALREADY been written naming it, so
-        # sessions.json points at a file the store does not hold, which is the exact invariant the
-        # comment above that write states it keeps. Ordering the write last protects against a
-        # crash, not against a refusal. An unexpected condition reaches the journal at err level
-        # (CLAUDE.md), and a quiet day's note is byte-identical with this route open or shut, so
-        # the "quiet or stalled" oracle wattbike-pull.service documents cannot see it
-        # (moprox-memory/wattbike-pull-files-route-closure-invisible).
+        # journal at no level at all. The index above has been written naming it all the same:
+        # the row is kept on purpose (see the comment above that write), so sessions.json naming
+        # a file raw/ lacks is an intended state, not a broken one. The err is still wanted,
+        # because the refusal itself is unexpected: an unexpected condition reaches the journal
+        # at err level (CLAUDE.md), and a quiet day's note is byte-identical with this route open
+        # or shut, so the "quiet or stalled" oracle wattbike-pull.service documents cannot show a
+        # closed files route (moprox-memory/wattbike-pull-files-route-closure-invisible).
         #
         # Loud, NOT fatal, which is the same call _anonymous_pass's caller makes above: the user
         # pass succeeded and landed every other file, and failing the unit would throw that away.
