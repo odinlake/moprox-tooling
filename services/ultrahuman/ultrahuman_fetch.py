@@ -250,6 +250,11 @@ def scalars(d, payload):
     # class rather than a fix for an observed break. hr_points stays a plain count — the
     # ultrahuman-coverage lane calibrates a density floor on it and 0 is a real HR reading's
     # neighbour there, not a missing one.
+    #
+    # "Not averaged" stays true of this WHOLE-DAY series (it is forward-filled on 360 s-grid days,
+    # so its mean is not a reading). The temperature VALUE this row publishes is the vendor's own
+    # sleep-window summary, `sleep_skin_temp_*_c` below, and it is not a substitute for this count:
+    # it comes from the Sleep object and is null on exactly the days this certifier exists for.
     tmo = by.get("temp") or {}
     rec["temp_points"] = sum(
         1 for v in ((tmo.get("values") if isinstance(tmo, dict) else None) or [])
@@ -270,6 +275,26 @@ def scalars(d, payload):
         rec["efficiency"]    = qm.get("EFFICIENCY")
         rec["sleep_avg_hr"]  = qm.get("AVG HEART RATE")
         rec["sleep_avg_hrv"] = qm.get("AVG HRV")
+
+    # The vendor's nightly skin-temperature summary, Sleep.temp_graph.gist_object {avg,min,max},
+    # published as-is (degC) and NOT recomputed: the mean of temp_graph.data differs from the gist
+    # by up to 0.9 C on some nights. All three keys on every row, None on a night without a gist
+    # (empty Sleep, or temp_graph null as on 2026-07-06).
+    #
+    # What is and is not known (2026-11-29, 211 nights), so nobody over-reads it: this is FINGER
+    # SKIN temperature over the sleep window, not core temperature. Its archive maximum is
+    # 2026-11-27 (avg 36.45; runner-up 35.44, other nights mean 34.73, sd 0.45), the morning of an
+    # ear reading over 38 C. But it was FLAT through the 2026-08-28 flu (33.95..35.05). That is
+    # one episode and one night: a normal value is NOT evidence of no illness, and nothing may
+    # alarm, gate or advise on these fields yet. They are here so the evidence can accumulate.
+    # `date` is the WAKING date. Sleep.spo2 is deliberately not published
+    # (moprox-memory/ultrahuman-spo2-collapse-2026-07-20).
+    tg = s.get("temp_graph") if isinstance(s, dict) else None
+    gist = tg.get("gist_object") if isinstance(tg, dict) else None
+    for k in ("avg", "min", "max"):
+        v = gist.get(k) if isinstance(gist, dict) else None
+        rec[f"sleep_skin_temp_{k}_c"] = (
+            v if isinstance(v, (int, float)) and not isinstance(v, bool) and v != 0 else None)
 
     # The newest instant in this row that the RING set. Every other clock here is the fetch loop's
     # own calendar date, which is why the freshness lane — `field: "date"`, resolved by check.py's
