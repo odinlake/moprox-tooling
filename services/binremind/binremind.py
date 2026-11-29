@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""binremind: at 19:30 UK time, tell the operator on Telegram which bins go out tomorrow.
+"""binremind: at 18:30 UK time, tell the operator on Telegram which bins go out tomorrow.
 
 Source: the "Bin calendar" in his Google Calendar, an ICS subscription of the Croft Road council
 collection schedule. Google refreshes the feed itself; we re-read it every run, so a changed date
