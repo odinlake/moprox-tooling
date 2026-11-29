@@ -89,8 +89,7 @@ LOG = Path(os.environ.get("STRENGTH_LOG",
 WHO = "strength_note"
 AGENT_DIRS = Path.home() / "projects/private-data/agents"
 SESSION_UNITS = Path(__file__).resolve().parents[1] / "sessions"
-UNKNOWN_AGENT = "unknown"
-NO_AGENT = ("", UNKNOWN_AGENT)
+NO_AGENT = ("",)
 
 
 # Where the load CAME FROM, as a field rather than as a sentence. A pulldown or row is a pin the
@@ -331,8 +330,16 @@ def check_agent(ap, agent):
     err, because a provenance key that quietly stopped being checked is how this field forked in
     the first place.
 
-    Absence is exempt, and here absence is "" as well as "unknown": this writer's --agent defaults
-    to $AGENT_ID or "", and an empty agent is DROPPED from the row, not written.
+    Absence is exempt, and here absence is "" and nothing else: this writer's --agent defaults to
+    $AGENT_ID or "", and an empty agent is DROPPED from the row, not written. NO_AGENT is exactly
+    the set of values an absent --agent can produce, which is what makes exempting them safe.
+
+    "unknown" is NOT one of them here, and exempting it was a constant copied without its meaning.
+    health_note.py and weight_note.py default to $AGENT_ID or "unknown" and write the key
+    unconditionally, so there "unknown" IS what absence produces. In this writer it is a third
+    spelling of one writer -- accepted, written, and a content id of its own, which is the fork the
+    comment above NO_AGENT is about. No unit in this estate exports AGENT_ID=unknown, so nothing
+    reaches it by accident; a caller that types it gets the vocabulary and its own AGENT_ID back.
     """
     if agent in NO_AGENT:
         return
