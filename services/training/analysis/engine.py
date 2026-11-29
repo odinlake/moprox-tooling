@@ -56,21 +56,44 @@ class Athlete:
     # HRR-based ("Karvonen") was explicitly chosen over %max in this chat.
     # Zone fractions are the standard 5-zone Karvonen cut points. JUDGEMENT
     # on exact edges; tune per athlete.
+    KEYS = ("max_hr", "resting_hr", "lt1_hr", "lt2_hr")
+
     @classmethod
     def load(cls, path=None):
         """Load the canonical physiology from a JSON file (the single source of truth the coach
         owns and edits), falling back to defaults. So a threshold change in one file re-tunes the
-        whole classifier. Reads ATHLETE_JSON from the env if no path is given."""
-        import json, os
+        whole classifier. Reads ATHLETE_JSON from the env if no path is given.
+
+        A NAMED file that does not yield the four parameters is reported at err level and the
+        defaults are still returned, because the fallback is otherwise invisible: the defaults
+        below are a snapshot of this very file as it stood on 2026-06-24, so a corrupt, absent or
+        half-written athlete.json classifies every session against a plausible profile that the
+        coach did not write and that no number on the dashboard distinguishes from a real load.
+        That is the shape services/lib/errlog.py exists to prevent. No file named at all (no
+        `path`, no ATHLETE_JSON) is the documented generic-profile case and stays silent.
+        """
+        import json, os, sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+        import errlog
         p = path or os.environ.get("ATHLETE_JSON")
-        if p and os.path.exists(p):
-            try:
-                d = json.load(open(p))
-                return cls(**{k: float(d[k]) for k in ("max_hr", "resting_hr", "lt1_hr", "lt2_hr")
-                              if k in d})
-            except Exception:
-                pass
-        return cls()
+        if not p:
+            return cls()
+        generic = f"max {cls.max_hr} rest {cls.resting_hr} lt1 {cls.lt1_hr} lt2 {cls.lt2_hr}"
+        try:
+            d = json.load(open(p))
+            vals = {k: float(d[k]) for k in cls.KEYS if k in d}
+        except Exception as exc:
+            errlog.err(f"analysis: cannot read the canonical physiology {p} — every session is "
+                       f"being classified against the generic defaults ({generic}), which nothing "
+                       f"downstream can tell from a successful load", exc)
+            return cls()
+        missing = [k for k in cls.KEYS if k not in vals]
+        if missing:
+            errlog.err(f"analysis: {p} supplied {len(vals)} of {len(cls.KEYS)} physiology keys — "
+                       f"{', '.join(missing)} are being taken from the generic defaults "
+                       f"({generic}), which nothing downstream can tell from a real value")
+        return cls(**vals)
     def hrr(self) -> float:
         return self.max_hr - self.resting_hr
     def karvonen(self, frac: float) -> float:
