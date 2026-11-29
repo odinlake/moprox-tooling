@@ -388,7 +388,7 @@ def pull(dest=None):
 
     (dest / "raw").mkdir(parents=True, exist_ok=True)
     _sweep_tmps(dest)
-    new, missed = [], []
+    new, missed, no_wbs = [], [], False
     for s in rows:
         for ext, local, ent in _files_of(s):
             p = dest / "raw" / local
@@ -396,7 +396,10 @@ def pull(dest=None):
                 continue
             code, data = _get(api + "/files/" + ent["name"])
             if code != 200 or not data:
-                missed.append("%s.%s(%s)" % (s["objectId"], ext, code))
+                # `local`, not objectId.ext: a .wbss segment is held as <objectId>_<span>.wbss,
+                # so objectId.ext names a file that never exists and merges a ride's segments.
+                missed.append("%s(%s)" % (local, code))
+                no_wbs = no_wbs or ext == "wbs"
                 continue
             tmp = _tmp_beside(p)
             try:
@@ -460,8 +463,12 @@ def pull(dest=None):
         # sessionData, so _files_of yields nothing for them, and the store bears that out (13
         # rows, 47 files named, 47 held), so this does not fire on the known 404 those names take.
         errlog.err("wattbike: the files route refused %d per-second file(s) the index now names, "
-                   "so sessions.json is ahead of raw/ for %s -- the ride is in the index with no "
-                   "per-revolution data behind it" % (len(missed), ",".join(missed)))
+                   "so sessions.json is ahead of raw/ for %s%s"
+                   % (len(missed), ",".join(missed),
+                      # Only the .wbs is the per-revolution file (it is all coach's has_raw()
+                      # tests), so the sentence is true only when one of those was refused.
+                      " -- the ride is in the index with no per-revolution data behind it"
+                      if no_wbs else ""))
     return len(rows), len(new), note
 
 
