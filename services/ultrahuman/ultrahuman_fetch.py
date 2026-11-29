@@ -289,6 +289,14 @@ def scalars(d, payload):
     # alarm, gate or advise on these fields yet. They are here so the evidence can accumulate.
     # `date` is the WAKING date. Sleep.spo2 is deliberately not published
     # (moprox-memory/ultrahuman-spo2-collapse-2026-07-20).
+    #
+    # VINTAGE, for any consumer of this row (issue i-20261129-191221): every Sleep-derived key of
+    # row D (sleep_rhr, avg_sleep_hrv, recovery_index, total_sleep_s, the stage and bedtime keys,
+    # morning_inertia_*, sleep_skin_temp_*) is final only after the morning fetch of D+1. Before
+    # that it is null (the norm since 2026-11-15: the vendor serves the day's HR without a Sleep
+    # object, on 10 of 11 worn days) or provisional (recovery_index was later revised on 74 of the
+    # 75 nights that had a same-day value, by up to 30). Null there with hr_points > 0 means "the
+    # night is not in yet", not "ring not worn". Read row D-1, or state the vintage.
     tg = s.get("temp_graph") if isinstance(s, dict) else None
     gist = tg.get("gist_object") if isinstance(tg, dict) else None
     for k in ("avg", "min", "max"):
