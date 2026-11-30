@@ -125,7 +125,10 @@ AGENT_FLAGS = {
     "valet": ["--permission-mode", "acceptEdits",
               "--allowedTools", "Read,Grep,Glob,Edit,Write,mcp__google,%s,%s,%s" % (CONVO_TOOL, DRIVE_TOOL, SHOPPING_TOOL),
               "--mcp-config", str(AGENTS["valet"] / "mcp.json"), "--strict-mcp-config",
-              "--add-dir", str(SHARED_MEM), str(TG_FILES)],   # valet-memory.md lives in the memory store; variadic: keep last
+              # statements/swedbank: read-only use, so valet can say "confirmed paid on ..." for a
+              # Swedish invoice instead of nagging about one already paid (operator, 2026-11-30).
+              "--add-dir", str(SHARED_MEM), str(TG_FILES),
+              str(HOME / "projects/private-data/statements/swedbank")],   # valet-memory.md lives in the memory store; variadic: keep last
     # theming: theme-ontology expert. Answers data questions via the totolo MCP (scoped to ONLY this
     # agent with --mcp-config + --strict-mcp-config) and prepares branch-only edits to the theming repo.
     "theming": ["--permission-mode", "acceptEdits",
