@@ -169,14 +169,16 @@ def sport_kind(ex):
     """'run' | 'ride' | 'strength' | 'other' — 'other' is ingested too, never dropped."""
     return sport.kind(sport.ex_label(ex))
 
-# What coach must be told when the session is not a run. athlete.json's LT1 155 / LT2 180 / max 202
-# are RUNNING numbers; cycling HR runs roughly 5-10 bpm lower for the same relative effort, so
-# applying them to a ride under-reads every intensity. We do not have cycling thresholds yet and are
+# What coach must be told when the session is not a run. athlete.json's LT1 / LT2 / max are RUNNING
+# numbers; cycling HR runs roughly 5-10 bpm lower for the same relative effort, so applying them to
+# a ride under-reads every intensity. The caveat quotes them from the loaded ATH (see caveat()
+# below), never as typed digits: a literal here would keep stating the old numbers, attributed to
+# athlete.json, after coach edits that file. We do not have cycling thresholds yet and are
 # not inventing them — coach is told to report what is measurable and to name what it would need.
 RIDE_CAVEAT = """
 
-THIS IS NOT A RUN — sport is %s.
-- athlete.json (LT1 155, LT2 180, max 202) is RUNNING physiology. Cycling HR runs ~5-10 bpm LOWER at
+THIS IS NOT A RUN — sport is %(sport)s.
+- athlete.json (LT1 %(lt1)g, LT2 %(lt2)g, max %(max)g) is RUNNING physiology. Cycling HR runs ~5-10 bpm LOWER at
   the same relative effort, so those thresholds UNDER-read a ride. Do NOT apply them as zones and do
   NOT report a running session type (easy/tempo/vo2max) for this session.
 - The computed classification above is the RUN classifier's output and is included only so you can
@@ -195,7 +197,7 @@ THIS IS NOT A RUN — sport is %s.
 # which has the sets and loads the HR trace cannot show.
 STRENGTH_CAVEAT = """
 
-THIS IS A STRENGTH SESSION — Polar sport %s.
+THIS IS A STRENGTH SESSION — Polar sport %(sport)s.
 - Do NOT apply running thresholds as zones or report a running session type; the computed
   classification above is the RUN classifier's output, shown only for completeness. Ignore it.
 - The HR trace is intervals of sets and rests. Read it as cardiovascular load only: duration, HR range,
@@ -210,13 +212,19 @@ THIS IS A STRENGTH SESSION — Polar sport %s.
 # Anything the estate does not recognise yet: say what Polar called it and stay sport-neutral.
 OTHER_CAVEAT = """
 
-THIS IS NOT A RUN, and the estate does not recognise the sport — Polar calls it %s.
+THIS IS NOT A RUN, and the estate does not recognise the sport — Polar calls it %(sport)s.
 - Running thresholds and the run classifier do not apply; the computed classification above is shown
   only for completeness. Report what is sport-neutral: duration, HR range, 5-min max, recovery shape.
 - Name the sport as Polar did, and say if this sport needs its own handling in the estate.
 """
 
 CAVEAT = {"ride": RIDE_CAVEAT, "strength": STRENGTH_CAVEAT, "other": OTHER_CAVEAT}
+
+def caveat(kind, label, ath=None):
+    """The non-run caveat for `kind`, with the sport label and the physiology athlete.json holds
+    NOW (ATH, as loaded at start-up) rendered in. One named-placeholder dict for every template."""
+    ath = ath or ATH
+    return CAVEAT[kind] % {"sport": label, "lt1": ath.lt1_hr, "lt2": ath.lt2_hr, "max": ath.max_hr}
 
 def post_session(ex, hr, wb=None):
     """A new workout came in. Coach OWNS the post: it builds its OWN light-mode chart and sends ONE
@@ -290,7 +298,7 @@ def post_session(ex, hr, wb=None):
         "charting library (see your CLAUDE.md), not throwaway /tmp scripts. Apply anything relevant "
         "from the recent conversation below.%s%s\n\nRecent conversation:\n%s"
         % (json.dumps(summary), strap_line + wb_line,
-           "" if kind == "run" else CAVEAT[kind] % sport.polar_label(ex),
+           "" if kind == "run" else caveat(kind, sport.polar_label(ex)),
            convo.transcript(16)))
     run_agent("coach", prompt, timeout=600)   # coach sends its own single post; nothing else is sent
     return cls.session_type if kind == "run" else kind
