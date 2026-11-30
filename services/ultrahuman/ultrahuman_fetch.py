@@ -297,6 +297,12 @@ def scalars(d, payload):
     # object, on 10 of 11 worn days) or provisional (recovery_index was later revised on 74 of the
     # 75 nights that had a same-day value, by up to 30). Null there with hr_points > 0 means "the
     # night is not in yet", not "ring not worn". Read row D-1, or state the vintage.
+    # EXCEPTION to that deadline (issue i-20261130-081444, measured over 567 archived revisions):
+    # a row that is ALL-EMPTY at the D+1 fetch (hr_points 0 AND last_sample_ts None) is not final
+    # and not "the ring gave nothing": the vendor has not served the day yet. 16 of 16 such rows
+    # later filled, 12 with a scored night arriving D+2..D+6 (is_final() keeps them open). So
+    # hr_points 0 alone is no emptiness test: 2026-11-13 has hr_points 0 with temp_points 241 and
+    # a clock. A consumer meeting an all-empty row falls back to the newest row with a clock.
     tg = s.get("temp_graph") if isinstance(s, dict) else None
     gist = tg.get("gist_object") if isinstance(tg, dict) else None
     for k in ("avg", "min", "max"):
