@@ -302,8 +302,15 @@ def scalars(d, payload):
     # and not "the ring gave nothing": the vendor has not served the day yet. 16 of 16 such rows
     # later filled, 12 with a scored night arriving D+2..D+6 (is_final() keeps them open). So
     # hr_points 0 alone is no emptiness test: 2026-11-13 has hr_points 0 with temp_points 241 and
-    # a clock. A consumer meeting an all-empty row falls back to the newest row with a non-null
-    # sleep_rhr / recovery_index. NOT "the newest row with a clock" (issue i-20261130-090859):
+    # a clock. A consumer meeting an all-empty row falls back to the newest row with date < D-1 and
+    # a non-null sleep_rhr / recovery_index. The walk-back is bounded because it runs backwards:
+    # unbounded, "the newest row with a sleep value" IS row D, the row the deadline above has just
+    # declared provisional. On 2026-10-31 that is what it picks, and row D read recovery_index 77
+    # with 5.40 h of sleep at the 11:04Z fetch against a final 91 and 7.88 h, while the newest
+    # already-final night was 2026-10-28 (recovery_index 77, three rows back). Bounded, the
+    # pick is the newest already-final night on 18 of the 18 mornings of 2026-10-25..11-29 where
+    # row D-1 has no night (issue i-20261130-114324).
+    # NOT "the newest row with a clock" (issue i-20261130-090859):
     # last_sample_ts, hr_points and temp_points are whole-day activity keys and do not imply a
     # scored night. Over the 36 morning cuts of 2026-10-25..11-29 the clock-keyed walk-back landed
     # on a nightless row on 8 of the 13 all-empty mornings (2026-11-07, 2026-11-18; the scored
