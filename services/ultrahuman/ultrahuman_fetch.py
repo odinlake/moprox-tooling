@@ -302,7 +302,14 @@ def scalars(d, payload):
     # and not "the ring gave nothing": the vendor has not served the day yet. 16 of 16 such rows
     # later filled, 12 with a scored night arriving D+2..D+6 (is_final() keeps them open). So
     # hr_points 0 alone is no emptiness test: 2026-11-13 has hr_points 0 with temp_points 241 and
-    # a clock. A consumer meeting an all-empty row falls back to the newest row with a clock.
+    # a clock. A consumer meeting an all-empty row falls back to the newest row with a non-null
+    # sleep_rhr / recovery_index. NOT "the newest row with a clock" (issue i-20261130-090859):
+    # last_sample_ts, hr_points and temp_points are whole-day activity keys and do not imply a
+    # scored night. Over the 36 morning cuts of 2026-10-25..11-29 the clock-keyed walk-back landed
+    # on a nightless row on 8 of the 13 all-empty mornings (2026-11-07, 2026-11-18; the scored
+    # night was one row further back); keyed on a sleep key it misses 0. The same sleep-keyed
+    # walk-back also covers the 5 mornings where row D-1 has a clock but no night (2026-10-30,
+    # 11-07, 11-13, 11-14, 11-18), so a consumer needs no second gate.
     tg = s.get("temp_graph") if isinstance(s, dict) else None
     gist = tg.get("gist_object") if isinstance(tg, dict) else None
     for k in ("avg", "min", "max"):
