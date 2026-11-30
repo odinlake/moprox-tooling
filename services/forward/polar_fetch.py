@@ -173,12 +173,15 @@ def sport_kind(ex):
 # numbers; cycling HR runs roughly 5-10 bpm lower for the same relative effort, so applying them to
 # a ride under-reads every intensity. The caveat quotes them from the loaded ATH (see caveat()
 # below), never as typed digits: a literal here would keep stating the old numbers, attributed to
-# athlete.json, after coach edits that file. We do not have cycling thresholds yet and are
+# athlete.json, after coach edits that file. The ATTRIBUTION follows the load too (%(phys_from)s),
+# because ATH is the generic defaults whenever that file cannot be read and those defaults are a
+# snapshot of it — so quoting the values alone said "athlete.json" just as confidently when the
+# file was absent or corrupt. We do not have cycling thresholds yet and are
 # not inventing them — coach is told to report what is measurable and to name what it would need.
 RIDE_CAVEAT = """
 
 THIS IS NOT A RUN — sport is %(sport)s.
-- athlete.json (LT1 %(lt1)g, LT2 %(lt2)g, max %(max)g) is RUNNING physiology. Cycling HR runs ~5-10 bpm LOWER at
+- LT1 %(lt1)g, LT2 %(lt2)g, max %(max)g (%(phys_from)s) are RUNNING physiology. Cycling HR runs ~5-10 bpm LOWER at
   the same relative effort, so those thresholds UNDER-read a ride. Do NOT apply them as zones and do
   NOT report a running session type (easy/tempo/vo2max) for this session.
 - The computed classification above is the RUN classifier's output and is included only so you can
@@ -222,9 +225,31 @@ CAVEAT = {"ride": RIDE_CAVEAT, "strength": STRENGTH_CAVEAT, "other": OTHER_CAVEA
 
 def caveat(kind, label, ath=None):
     """The non-run caveat for `kind`, with the sport label and the physiology athlete.json holds
-    NOW (ATH, as loaded at start-up) rendered in. One named-placeholder dict for every template."""
+    NOW (ATH, as loaded at start-up) rendered in. One named-placeholder dict for every template.
+
+    `phys_from` attributes those three numbers, per key, because `ath` may not have come from
+    athlete.json at all: Athlete.load falls back to defaults that are a 2026-06-24 snapshot of that
+    file, so the values cannot say on their own. Without it the ride caveat named the file as the
+    source in all five states of it — live, edited, half-written, corrupt, absent — and the
+    sentence coach received was byte-identical in the last three to a successful load
+    (moprox-memory/ride-caveat-ath-render-fallback-residual). A half-written file is the case worth
+    naming per key: it renders a mixture, one value the file supplied and two from the defaults."""
     ath = ath or ATH
-    return CAVEAT[kind] % {"sport": label, "lt1": ath.lt1_hr, "lt2": ath.lt2_hr, "max": ath.max_hr}
+    quoted = {"lt1": "LT1", "lt2": "LT2", "max": "max"}     # placeholder -> how it reads in the text
+    absent = [shown for k, shown in quoted.items() if f"{k}_hr" not in ath.sourced]
+    if not absent:
+        phys_from = "from athlete.json"
+    elif len(absent) == len(quoted):
+        phys_from = ("NOT from athlete.json — it supplied none of them, so these are the analysis "
+                     "engine's generic defaults, not his measured thresholds")
+    else:
+        tail = ("those are the analysis engine's generic defaults, not his measured thresholds"
+                if len(absent) > 1 else
+                "that is the analysis engine's generic default, not his measured threshold")
+        phys_from = ("from athlete.json except %s, which it did not supply — %s"
+                     % (" and ".join(absent), tail))
+    return CAVEAT[kind] % {"sport": label, "lt1": ath.lt1_hr, "lt2": ath.lt2_hr, "max": ath.max_hr,
+                           "phys_from": phys_from}
 
 def post_session(ex, hr, wb=None):
     """A new workout came in. Coach OWNS the post: it builds its OWN light-mode chart and sends ONE

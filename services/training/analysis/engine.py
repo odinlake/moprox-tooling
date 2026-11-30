@@ -57,6 +57,16 @@ class Athlete:
     # Zone fractions are the standard 5-zone Karvonen cut points. JUDGEMENT
     # on exact edges; tune per athlete.
     KEYS = ("max_hr", "resting_hr", "lt1_hr", "lt2_hr")
+    # Which of KEYS the NAMED file actually supplied, as load() found it. () means none did: either
+    # no file was named (the documented generic case) or the named one could not be read. The four
+    # values above are a snapshot of athlete.json as it stood 2026-06-24 and the file has not been
+    # edited since, so a fallback profile is INDISTINGUISHABLE from a real load by its numbers.
+    # load() reports the fallback at err, but a journal line cannot reach a consumer that
+    # ATTRIBUTES these numbers to the file in prose — polar_fetch's non-run caveat quotes them to
+    # coach by the file's name, and before this field existed it did so in all five states of the
+    # file, absent and corrupt included (moprox-memory/ride-caveat-ath-render-fallback-residual).
+    # So the provenance travels with the profile instead of only being logged.
+    sourced: tuple = ()
 
     @classmethod
     def load(cls, path=None):
@@ -71,6 +81,9 @@ class Athlete:
         coach did not write and that no number on the dashboard distinguishes from a real load.
         That is the shape services/lib/errlog.py exists to prevent. No file named at all (no
         `path`, no ATHLETE_JSON) is the documented generic-profile case and stays silent.
+
+        Every return also records in `sourced` which of KEYS the file supplied, so a consumer that
+        quotes these numbers as the file's own can say whether they are (see that field).
         """
         import json, os, sys
         from pathlib import Path
@@ -93,7 +106,7 @@ class Athlete:
             errlog.err(f"analysis: {p} supplied {len(vals)} of {len(cls.KEYS)} physiology keys — "
                        f"{', '.join(missing)} are being taken from the generic defaults "
                        f"({generic}), which nothing downstream can tell from a real value")
-        return cls(**vals)
+        return cls(**vals, sourced=tuple(k for k in cls.KEYS if k in vals))
     def hrr(self) -> float:
         return self.max_hr - self.resting_hr
     def karvonen(self, frac: float) -> float:
