@@ -63,8 +63,8 @@
       "mcp__webscout__establish_session": "replaces a stored login, which can need the operator's second factor"
     },
     "how": {
-      "mcp__agent-write__create_agent_folder": "only under /agent/exercise (create it once if missing)",
-      "mcp__agent-write__create_agent_doc": "only in /agent/exercise, titled 'exercise <date>'",
+      "mcp__agent-write__create_agent_folder": "only under /agent/exercise (create it once if missing): pass parent_id, the id of /agent/exercise from list_agent_tree; parent_id defaults to the /agent ROOT, and there is no move tool",
+      "mcp__agent-write__create_agent_doc": "only in /agent/exercise, titled 'exercise <date>': pass parent_id, the id of /agent/exercise from list_agent_tree; parent_id defaults to the /agent ROOT, and there is no move tool",
       "mcp__agent-write__append_agent_doc": "only to a doc you created in /agent/exercise",
       "mcp__agent-write__replace_agent_doc": "only a doc you created in /agent/exercise",
       "mcp__mcp-google__get_gmail_attachment_content": "saves to local disk: use a recent attachment, then delete the file",
