@@ -312,8 +312,17 @@ def scalars(d, payload):
     # declared provisional. On 2026-10-31 that is what it picks, and row D read recovery_index 77
     # with 5.40 h of sleep at the 11:04Z fetch against a final 91 and 7.88 h, while the newest
     # already-final night was 2026-10-28 (recovery_index 77, three rows back). Bounded, the
-    # pick is the newest already-final night on 18 of the 18 mornings of 2026-10-25..11-29 where
-    # row D-1 has no night (issue i-20261130-114324).
+    # pick is the newest already-final night on 15 of the 18 mornings of 2026-10-25..11-29 where
+    # row D-1 has no night (issue i-20261130-114324). The other 3 are the mornings of
+    # 2026-10-25..27, where the pick is 2026-10-23 and is_final() holds that row OPEN:
+    # `morning_alertness.status` was "pending" — the vendor saying it is still computing the day —
+    # and it is one of the 4 archived days that never resolved. That is a SECOND exception to the
+    # D+1 deadline, independent of the all-empty one above, and only is_final() has it. A consumer
+    # that needs a settled night must ask alertness_status() too; on those mornings the newest
+    # night is_final() certifies is 2026-10-22 (recovery_index 75), one row further back. It has
+    # cost nothing yet — 0 of the 18 picks' recovery_index / sleep_rhr / total_sleep_s differ from
+    # daily.jsonl, 2026-10-23's 70 included — but 64 of the 68 days that have held `pending` moved
+    # off it (is_final()'s own census), so that is hindsight and not readable at the cut.
     # NOT "the newest row with a clock" (issue i-20261130-090859):
     # last_sample_ts, hr_points and temp_points are whole-day activity keys and do not imply a
     # scored night. Over the 36 morning cuts of 2026-10-25..11-29 the clock-keyed walk-back landed
