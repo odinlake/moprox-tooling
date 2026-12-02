@@ -198,6 +198,8 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
     sessionData, and nothing downstream may read it as a full-fidelity ride.
 
     Every give-up path here is loud and none of them is allowed to lose the user pass's result.
+    The lookback horizon is the quietest of them on purpose -- a note, no errlog -- for the reason
+    given on `unclaimed` below.
     """
     now = time.time() if now is None else now
     # The serial whitelist is the ONLY handle on identity this route has, so where it comes from
@@ -213,10 +215,25 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
     if not serials:
         return [], ""
     have = [t for t in (_hub_start(s) for s in list(rows) + list(stored)) if t is not None]
-    unmatched = [(pid, t) for (pid, t) in _polar_indoor_starts(polar_in)
-                 if 0 <= now - t <= LOOKBACK_D * 86400
-                 and not any(abs(t - h) <= MATCH_S for h in have)]
+    # Split in two so the window test's exclusions can be SEEN. A ride leaves `unmatched` by age
+    # for good -- the question about it is abandoned, not answered -- and until this split that
+    # departure was the only one of this function's five exclusion paths that recorded nothing
+    # anywhere, at any level (analyst, moprox-memory/wattbike-lookback-horizon-silent-giveup:
+    # Pd18kQke crossed the horizon at 2026-11-30T10:17:22Z and the 20:17 run simply stopped naming
+    # it). A note and NOT errlog, deliberately: the exercise stays on disk and stays unmatched, so
+    # an err would repeat on every run for the life of the archive, whereas the three paths that do
+    # raise one each describe a condition a later run can clear. That is also the level the sibling
+    # "asked, not claimed" uses. The negative arm (`0 <= now - t`, a start in the future) is
+    # reported by the same clause: it is just as silent and just as permanent.
+    unclaimed = [(pid, t) for (pid, t) in _polar_indoor_starts(polar_in)
+                 if not any(abs(t - h) <= MATCH_S for h in have)]
+    in_window = [0 <= now - t <= LOOKBACK_D * 86400 for (_pid, t) in unclaimed]
+    unmatched = [r for (r, ok) in zip(unclaimed, in_window) if ok]
     notes = []
+    outside = [pid for ((pid, _t), ok) in zip(unclaimed, in_window) if not ok]
+    if outside:
+        notes.append("%d unpaired outside the %dd lookback, unresolved (%s)"
+                     % (len(outside), LOOKBACK_D, ", ".join(outside)))
     if len(unmatched) > MAX_WINDOWS:
         # Newest first, so a ceiling hit drops the rides nobody is about to read -- but it is still
         # a gap in coverage and it is not allowed to be silent.
