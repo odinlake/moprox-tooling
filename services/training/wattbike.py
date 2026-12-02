@@ -232,8 +232,22 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
     notes = []
     outside = [pid for ((pid, _t), ok) in zip(unclaimed, in_window) if not ok]
     if outside:
-        notes.append("%d unpaired outside the %dd lookback, unresolved (%s)"
-                     % (len(outside), LOOKBACK_D, ", ".join(outside)))
+        # Capped, newest first, with the elision said out loud. `unclaimed` is rebuilt from the
+        # WHOLE of polar/incoming every run and nothing leaves `outside` but a late Hub row, so
+        # this list only grows with the archive; and it is not journal-only -- _run() puts the note
+        # in state["out"] and join_line() interpolates it into the paragraph polar_fetch hands
+        # run_agent("coach", ...), so every pid here is also tokens in a prompt (analyst,
+        # moprox-memory/wattbike-departure-note-is-a-coach-prompt-caveat). Uncapped it measured 58
+        # chars at the 1 ride held today and 253 at 20 -- linear, ~10 chars a ride -- against
+        # 87..89 for every list length from 7 to 60 with this cap. Same cap as the sibling growable
+        # list in pull()'s note (`",".join(missed[:6])`), and the count stays FIRST so the
+        # magnitude survives the cap. The "+N more" is the part that sibling lacks: a reader of a
+        # capped list cannot otherwise tell it was cut, and eliding silently is the one thing this
+        # clause is not allowed to do -- polar/incoming is where the unnamed tail still is.
+        named, extra = outside[:6], len(outside) - 6
+        notes.append("%d unpaired outside the %dd lookback, unresolved (%s%s)"
+                     % (len(outside), LOOKBACK_D, ", ".join(named),
+                        ", +%d more" % extra if extra > 0 else ""))
     if len(unmatched) > MAX_WINDOWS:
         # Newest first, so a ceiling hit drops the rides nobody is about to read -- but it is still
         # a gap in coverage and it is not allowed to be silent.
