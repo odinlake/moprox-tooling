@@ -224,7 +224,16 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
     # an err would repeat on every run for the life of the archive, whereas the three paths that do
     # raise one each describe a condition a later run can clear. That is also the level the sibling
     # "asked, not claimed" uses. The negative arm (`0 <= now - t`, a start in the future) is
-    # reported by the same clause: it is just as silent and just as permanent.
+    # reported by the same clause and is just as silent, but it is NOT permanent, so the reason
+    # above is not the reason it is quiet: the wall clock crosses the start, and the first run past
+    # it moves that ride into `unmatched` and asks about it. Measured on this function with `_query`
+    # stubbed and one INDOOR_CYCLING start 1 h ahead of `now`: at `now` it takes the departure note
+    # with 0 queries, and at `now` + 2 h it takes "0 hub candidate(s) within 60s, not claimed" with
+    # 1 query -- where an aged-out start takes the SAME departure note at both instants. A note is
+    # still the right level, for the opposite reason: this arm is transient and self-clearing, so an
+    # err would demand an action the next run already performs. NOT fixed here: the clause's text,
+    # which calls such a ride "outside the 45d lookback" when its start is in the future (issue
+    # i-20261202-204139, option (b) -- a branch for a state the archive has never held).
     unclaimed = [(pid, t) for (pid, t) in _polar_indoor_starts(polar_in)
                  if not any(abs(t - h) <= MATCH_S for h in have)]
     in_window = [0 <= now - t <= LOOKBACK_D * 86400 for (_pid, t) in unclaimed]
