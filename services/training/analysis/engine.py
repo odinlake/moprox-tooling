@@ -41,6 +41,28 @@ import numpy as np
 from dataclasses import dataclass, field
 from typing import Optional
 
+# scipy is REQUIRED, and the import is at module level on purpose. The work-bout detector IS
+# scipy.signal.find_peaks: until 2026-12-03 detect_peaks_troughs took this import under a bare
+# `except Exception:` and fell back to a dependency-free substitute, which is not an equivalent
+# detector. Measured over the live archive (moprox-memory/training-cat-depends-on-scipy): the two
+# arms disagree on 126 of 1076 published sessions, and 5 of the artefact's 25 `vo2max` sessions
+# become `tempo` without scipy — wrongly, since the treadmill's own record gives all five 4-minute
+# reps at 13.5-14 km/h and the scipy rep count matches the belt on 5 of 5.
+# Why import time and not inside the detector: build.py's make_session wraps analyse_safe in
+# `except Exception: return None`, so an error raised lazily in here would silently DROP every run
+# from the feed instead of reporting. At import, build.py dies non-zero with this message and
+# polar_fetch's import guard logs it at err and re-raises. A stale feed that says why is the wanted
+# failure; a fresh, quietly reclassified one is not.
+try:
+    from scipy.signal import find_peaks
+except ImportError as _e:
+    raise ImportError(
+        "services/training/analysis requires scipy (apt install python3-scipy): "
+        "scipy.signal.find_peaks IS the work-bout detector, and the substitute this module used to "
+        "fall back to reclassifies 5 of 25 vo2max sessions as tempo "
+        "(moprox-memory/training-cat-depends-on-scipy)"
+    ) from _e
+
 
 # ======================================================================
 # ATHLETE PROFILE (parameters, not hard-coded into functions)
@@ -345,7 +367,7 @@ def peaks_flat_and_capped(block, peaks, ath: Athlete, flat_bpm=6.0):
 # the opening low rep. Fix: low/no height floor, prominence-driven, modest
 # min-distance, and search the whole work block).
 #
-# Approach (no scipy dependency required, but scipy used if available):
+# Approach (scipy.signal.find_peaks IS the detector; see the import at the top of this file):
 #   1. Smooth with SMOOTH_STRUCT_S (=15s) — enough to kill beat noise,
 #      little enough to keep ~1 min reps.
 #   2. Find the work block start/end: the first sustained rise above LT1
@@ -370,25 +392,6 @@ PROMINENCE_BPM  = 5.0    # JUDGEMENT: a real rep stands >=5 bpm above the
                          # surrounding trough on smoothed HR.
 TROUGH_FLOOR_FRAC = None # set from LT1 at runtime (recovery rarely drops
                          # far below LT1 in dense intervals)
-
-
-def _find_peaks_simple(x, distance, prominence):
-    """Dependency-free peak finder: local maxima with min `distance`
-    samples apart and `prominence` above the lower of the two adjacent
-    valleys. Greedy by height. Adequate for smoothed HR."""
-    x = np.asarray(x, float)
-    cand = [i for i in range(1, len(x)-1) if x[i] >= x[i-1] and x[i] >= x[i+1]]
-    cand.sort(key=lambda i: -x[i])
-    chosen = []
-    for i in cand:
-        if all(abs(i - j) >= distance for j in chosen):
-            # prominence check vs nearest valley within +/- distance
-            lo = max(0, i - distance); hi = min(len(x), i + distance)
-            local_min = min(x[lo:i].min() if i > lo else x[i],
-                            x[i+1:hi].min() if hi > i+1 else x[i])
-            if x[i] - local_min >= prominence:
-                chosen.append(i)
-    return sorted(chosen)
 
 
 def find_work_block(block, ath: Athlete):
@@ -436,13 +439,8 @@ def detect_peaks_troughs(block, ath: Athlete):
     # prominence computes against the slice edge (~2 bpm) instead of the true trough it rose from
     # (~20 bpm). It then fails the PROMINENCE_BPM filter and vanishes. Observed 2026-08-10: ten reps
     # run, nine reported, the missing one always the first.
-    try:
-        from scipy.signal import find_peaks
-        pk, _ = find_peaks(sm, distance=MIN_CYCLE_S, prominence=PROMINENCE_BPM)
-        tr, _ = find_peaks(-sm, distance=MIN_CYCLE_S, prominence=PROMINENCE_BPM)
-    except Exception:
-        pk = np.array(_find_peaks_simple(sm, MIN_CYCLE_S, PROMINENCE_BPM))
-        tr = np.array(_find_peaks_simple(-sm, MIN_CYCLE_S, PROMINENCE_BPM))
+    pk, _ = find_peaks(sm, distance=MIN_CYCLE_S, prominence=PROMINENCE_BPM)
+    tr, _ = find_peaks(-sm, distance=MIN_CYCLE_S, prominence=PROMINENCE_BPM)
     pk = np.array([i for i in pk if start <= i <= stop], int)
     tr = np.array([i for i in tr if start <= i <= stop], int)
     seg = sm[start:stop+1]
