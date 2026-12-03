@@ -10,6 +10,12 @@ never the downsampled trace. Emits ONE public-safe JSON: per-session physiologic
 interval structure, and a downsampled pure-HR trace (no GPS/names). Incoming sessions are deduped
 against the export by date (a session that later lands in an export is not double-counted).
 
+A session's `id` is the source's own record id at FULL width: the export's identifier.id, and for
+incoming and Fitbit the raw file's stem (exercise_<id>.json), so the coach can open the raw file
+from the published id by construction. Do not truncate it: an 8-char prefix put 20 different
+sessions onto 10 ids (2026-12-03, i-20261203-191855). It is an opaque record number that resolves
+only inside the owner's own Polar/Fitbit login. build() reports any duplicated id at err level.
+
   POLAR_RAW   dir holding the Polar export *.zip   (default: ../private-data/polar/raw)
   POLAR_IN    dir holding live exercise_*.json      (default: ../private-data/polar/incoming)
   OUT         output JSON path                     (default: ./dist/data/training/sessions.json)
@@ -233,7 +239,7 @@ def make_generic_session(hr, sport, date, sid, sess_id, cat, source="polar"):
     floor = window_stat(hr, FLOOR_WIN, np.median)
     settled = window_stat(hr, SETTLED_WIN, np.mean)
     return dict(
-        id=str(sess_id)[:8], date=(date or "")[:19], sport=sid, cat=cat, source=source,
+        id=str(sess_id), date=(date or "")[:19], sport=sid, cat=cat, source=source,
         dur_min=round(len(hr) / 60.0, 1), hr_avg=round(float(np.mean(arr))),
         hr_max=round(float(np.max(arr))), max5=max5, med10=_round_or_none(med10(clean)),
         floor=floor, settled=settled,
@@ -279,7 +285,7 @@ def make_session(hr, sport, date, sid, sess_id, source="polar"):
     floor = window_stat(hr, FLOOR_WIN, np.median)
     settled = window_stat(hr, SETTLED_WIN, np.mean)
     return dict(
-        id=str(sess_id)[:8], date=(date or "")[:19], sport=sid, cat=cat, source=source,
+        id=str(sess_id), date=(date or "")[:19], sport=sid, cat=cat, source=source,
         dur_min=round(len(hr) / 60.0, 1), hr_avg=round(float(np.mean(block))),
         hr_max=round(float(np.max(block))), max5=max5, med10=_round_or_none(med10(clean)),
         floor=floor, settled=settled,
@@ -287,6 +293,18 @@ def make_session(hr, sport, date, sid, sess_id, source="polar"):
         nint=cls.n_work_bouts,
         above_lt2=bool(cls.above_lt2), clamp=bool(cls.hr_clamp_suspected), reps=reps,
         trace=downsample(block, tp), trace_step_s=round(len(block) / min(len(block), tp)))
+
+def _stem_id(fp):
+    """The id of a raw exercise_<id>.json is its file stem: what a reader of the published id opens."""
+    return os.path.basename(fp)[len("exercise_"):-len(".json")]
+
+
+def duplicate_ids(sessions):
+    """{id: [date, ...]} for every id carried by more than one session."""
+    dates = {}
+    for s in sessions: dates.setdefault(s.get("id"), []).append(s.get("date", ""))
+    return {i: d for i, d in dates.items() if len(d) > 1}
+
 
 def from_export(raw_dir):
     zips = sorted(glob.glob(os.path.join(raw_dir, "*.zip")))
@@ -331,12 +349,12 @@ def from_incoming(in_dir):
         date = ex.get("start_time") or ex.get("start-time") or ""   # /v3/exercises vs transaction shape
         hr = list(d.get("hr") or [])     # RAW: dropouts are seconds that elapsed; the makers filter
         if kind == "run":
-            s = make_session(hr, sport, date, 1, ex.get("id", ""))
+            s = make_session(hr, sport, date, 1, _stem_id(fp))
         else:
             if kind == "other":
                 # Not a silent drop: name it, so the first unfamiliar sport is a fact we can act on.
                 print("build: ingesting non-run session as 'other' (sport=%r)" % sport.strip())
-            s = make_generic_session(hr, sport, date, 1, ex.get("id", ""), kind)
+            s = make_generic_session(hr, sport, date, 1, _stem_id(fp), kind)
         _keep_utc_off(s, ex.get("start_time_utc_offset"))
         if s: out.append(s)
     return out
@@ -376,7 +394,7 @@ def from_fitbit(fitbit_dir):
             except Exception as _e:
                 errlog.skip("build.py: start shift", _e)
                 pass
-        s = make_session(hr, ex.get("activityName") or "Run", start, 1, ex.get("id", ""), source="fitbit")
+        s = make_session(hr, ex.get("activityName") or "Run", start, 1, _stem_id(fp), source="fitbit")
         # Drop "forgot to stop the tracker" logs (near-resting HR): a real run averages well above 95.
         if s and s["hr_avg"] >= 95: out.append(s)
     return out
@@ -427,6 +445,13 @@ def build(raw_dir, out_path, in_dir=None, ah_csv=None, fitbit_dir=None):
     # Stripped HERE and not in attach_speeds, which returns early when technogym_join fails to
     # import: the offset must never reach the public feed. See _keep_utc_off.
     for s in sessions: s.pop("_utc_off_min", None)
+    # Readers join on `id` (the coach's find-by-id, the session-structures.json key, the raw file
+    # name). A duplicate is reported and the feed still written: a shared key is latent harm, a
+    # missing dashboard is live harm.
+    dups = duplicate_ids(sessions)
+    if dups:
+        errlog.err("build.py: %d session id(s) are not unique, id-keyed readers resolve to one of them: %s" % (
+            len(dups), "; ".join("%s (%s)" % (i, ", ".join(d)) for i, d in sorted(dups.items(), key=lambda kv: str(kv[0])))))
     json.dump({"generated": int(time.time()), "count": len(sessions),
                "lt1": ATH.lt1_hr, "lt2": ATH.lt2_hr,     # thresholds so the dashboard can draw them
                "sessions": sessions},
@@ -435,7 +460,7 @@ def build(raw_dir, out_path, in_dir=None, ah_csv=None, fitbit_dir=None):
     for s in sessions:
         by[s["cat"]] = by.get(s["cat"], 0) + 1
         src[s.get("source", "polar")] = src.get(s.get("source", "polar"), 0) + 1
-    print(f"wrote {len(sessions)} sessions -> {out_path}")
+    print(f"wrote {len(sessions)} sessions ({len({s.get('id') for s in sessions})} distinct ids) -> {out_path}")
     print("  cat:  " + "  ".join(f"{k}:{v}" for k, v in sorted(by.items())))
     print("  src:  " + "  ".join(f"{k}:{v}" for k, v in sorted(src.items())))
 
