@@ -17,6 +17,7 @@ wrong on every non-first activity (median 2543 s, max 6754 s). The real per-acti
 """
 import glob, json, os, re, sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 import errlog
@@ -64,6 +65,10 @@ MIN_HOLD_S = 20.0                  # a speed must be HELD this long to be a real
                                    # a 8-rep tempo read as 23.
 
 
+# The zone a NAIVE timestamp is in. Not the host's: see _parse_dt.
+POLAR_LOCAL_TZ = ZoneInfo("Europe/London")
+
+
 def _parse_dt(s):
     """'2026-08-10 11:24:53 +01:00' -> aware datetime. None if unusable."""
     if not s:
@@ -76,10 +81,20 @@ def _parse_dt(s):
                 "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
         try:
             d = datetime.strptime(t, fmt)
-            # A naive timestamp here is LOCAL, not UTC. Polar's `start_time` is local wall-clock with
-            # the offset carried separately, and the belt's own timestamps are local too. Reading
-            # naive as UTC put the two sides an hour apart in summer and matched nothing at all.
-            return d if d.tzinfo else d.astimezone()
+            # A naive timestamp here is Polar's `start_time` and nothing else: it is local
+            # wall-clock with the offset carried separately in `start_time_utc_offset`, which
+            # build.py drops before the string reaches this module. The belt side is never naive
+            # (113/113 indooractivities `on` and 142/142 cardio `startedOn` carry an explicit
+            # offset), so this branch resolves Polar records only. Reading naive as UTC put the two
+            # sides an hour apart in summer and matched nothing at all — but the fix was
+            # astimezone(), i.e. the HOST's zone, which made the join a property of the machine it
+            # runs on rather than of the data: over the 109-record archive 52 of the 86 BST records
+            # get a belt candidate under Europe/London and 1 under UTC, and 0 of all 109 under
+            # America/New_York. Pinned instead, because Europe/London reproduces
+            # start_time_utc_offset on 109 of 109 records (offsets {0: 23, 60: 86}). It is still not
+            # the record's OWN offset, so a session recorded outside UK time resolves wrong;
+            # plumbing the offset through build.py's `date` is a separate change.
+            return d if d.tzinfo else d.replace(tzinfo=POLAR_LOCAL_TZ)
         except ValueError:
             continue
     return None
