@@ -92,8 +92,11 @@ def _parse_dt(s):
             # get a belt candidate under Europe/London and 1 under UTC, and 0 of all 109 under
             # America/New_York. Pinned instead, because Europe/London reproduces
             # start_time_utc_offset on 109 of 109 records (offsets {0: 23, 60: 86}). It is still not
-            # the record's OWN offset, so a session recorded outside UK time resolves wrong;
-            # plumbing the offset through build.py's `date` is a separate change.
+            # the record's OWN offset, so build.py's attach_speeds now appends that offset to the
+            # clock it hands choose() whenever the source carries one (incoming
+            # `start_time_utc_offset`, export `timezoneOffsetMinutes`) and such a session never
+            # reaches this branch. The pin is the fallback for sources with none: pre-2017 export,
+            # fitbit, apple-health, none of which overlaps the belt archive.
             return d if d.tzinfo else d.replace(tzinfo=POLAR_LOCAL_TZ)
         except ValueError:
             continue

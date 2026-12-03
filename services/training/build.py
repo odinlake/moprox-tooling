@@ -160,7 +160,7 @@ def attach_speeds(sessions):
         s["spd"], s["spd_src"], s["nint_src"] = None, None, "est"
         # s["nint"] is still the HR-derived rep count here — attach_speeds only overwrites it once
         # a belt session has been accepted, so it is independent evidence at this point.
-        b, complaint = TG.choose(belts, s.get("date", ""), s.get("trace"), s.get("trace_step_s"),
+        b, complaint = TG.choose(belts, _join_clock(s), s.get("trace"), s.get("trace_step_s"),
                                  hr_reps=s.get("nint"), dur_min=s.get("dur_min"))
         if complaint:
             # Either nothing agreed with the HR, or several sessions overlapped and one was chosen.
@@ -188,6 +188,27 @@ def attach_speeds(sessions):
     for s in sessions:
         if not s.get("spd") and prior.get(s["cat"]):
             s["spd"], s["spd_src"] = prior[s["cat"]], "est"
+
+
+def _keep_utc_off(s, off):
+    """Carry the record's own UTC offset (minutes east) on the session as `_utc_off_min`.
+
+    INTERNAL: attach_speeds reads it to hand the belt join an aware clock, and build() strips it
+    before publishing — the feed is public and a per-session offset says which country it was run
+    in. `date` itself stays naive local wall-clock (the dedup, gap-fill and sort all want that).
+    0 is a real offset (GMT), so the test is on type, not truthiness; a source with no offset
+    leaves the key absent and the join falls back to technogym_join.POLAR_LOCAL_TZ."""
+    if s and isinstance(off, (int, float)) and not isinstance(off, bool):
+        s["_utc_off_min"] = int(off)
+
+
+def _join_clock(s):
+    """The session start as the belt join should read it: aware when the source gave an offset."""
+    date, m = s.get("date", ""), s.get("_utc_off_min")
+    if m is None or len(date) < 19:
+        return date
+    hh, mm = divmod(abs(m), 60)
+    return "%s%s%02d:%02d" % (date[:19], "-" if m < 0 else "+", hh, mm)
 
 
 def make_generic_session(hr, sport, date, sid, sess_id, cat, source="polar"):
@@ -292,6 +313,7 @@ def from_export(raw_dir):
                 if kind == "other":
                     print("build: export session sport id %s (%r) ingested as 'other'" % (sid, label.strip()))
                 s = make_generic_session(*args, cat=kind)
+            _keep_utc_off(s, d.get("timezoneOffsetMinutes"))     # on 196/926, all from 2016-11-24 on
             if s: out.append(s)
     return out
 
@@ -315,6 +337,7 @@ def from_incoming(in_dir):
                 # Not a silent drop: name it, so the first unfamiliar sport is a fact we can act on.
                 print("build: ingesting non-run session as 'other' (sport=%r)" % sport.strip())
             s = make_generic_session(hr, sport, date, 1, ex.get("id", ""), kind)
+        _keep_utc_off(s, ex.get("start_time_utc_offset"))
         if s: out.append(s)
     return out
 
@@ -401,6 +424,9 @@ def build(raw_dir, out_path, in_dir=None, ah_csv=None, fitbit_dir=None):
     attach_speeds(sessions)
     sessions.sort(key=lambda s: s["date"], reverse=True)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    # Stripped HERE and not in attach_speeds, which returns early when technogym_join fails to
+    # import: the offset must never reach the public feed. See _keep_utc_off.
+    for s in sessions: s.pop("_utc_off_min", None)
     json.dump({"generated": int(time.time()), "count": len(sessions),
                "lt1": ATH.lt1_hr, "lt2": ATH.lt2_hr,     # thresholds so the dashboard can draw them
                "sessions": sessions},
