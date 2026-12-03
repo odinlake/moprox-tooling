@@ -237,13 +237,18 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
         # this list only grows with the archive; and it is not journal-only -- _run() puts the note
         # in state["out"] and join_line() interpolates it into the paragraph polar_fetch hands
         # run_agent("coach", ...), so every pid here is also tokens in a prompt (analyst,
-        # moprox-memory/wattbike-departure-note-is-a-coach-prompt-caveat). Uncapped it measured 58
-        # chars at the 1 ride held today and 253 at 20 -- linear, ~10 chars a ride -- against
-        # 87..89 for every list length from 7 to 60 with this cap. Same cap as the sibling growable
-        # list in pull()'s note (`",".join(missed[:6])`), and the count stays FIRST so the
-        # magnitude survives the cap. The "+N more" is the part that sibling lacks: a reader of a
-        # capped list cannot otherwise tell it was cut, and eliding silently is the one thing this
-        # clause is not allowed to do -- polar/incoming is where the unnamed tail still is.
+        # moprox-memory/wattbike-departure-note-is-a-coach-prompt-caveat). Every length here is at
+        # the 8-character Polar exercise id that all 109 files in polar/incoming carry, and the
+        # width is load-bearing, not a detail: the capped clause is ~6 ids wide, so the SAME
+        # measurement at a 3-character id reads 87..89, and a figure quoted without its width
+        # prices nothing (analyst, moprox-memory/wattbike-departure-cap-priced-at-wrong-id-width).
+        # Uncapped it measured 58 chars at the 1 ride held today and 249 at 20 -- linear, exactly
+        # 10 chars a ride plus 1 for the count's second digit -- against 117..119 for every list
+        # length from 7 to 60 with this cap. Same cap as the sibling growable list in pull()'s note
+        # (`",".join(missed[:6])`), and the count stays FIRST so the magnitude survives the cap.
+        # The "+N more" is the part that sibling lacks: a reader of a capped list cannot otherwise
+        # tell it was cut, and eliding silently is the one thing this clause is not allowed to do
+        # -- polar/incoming is where the unnamed tail still is.
         named, extra = outside[:6], len(outside) - 6
         notes.append("%d unpaired outside the %dd lookback, unresolved (%s%s)"
                      % (len(outside), LOOKBACK_D, ", ".join(named),
