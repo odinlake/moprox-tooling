@@ -231,15 +231,21 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
     # with 0 queries, and at `now` + 2 h it takes "0 hub candidate(s) within 60s, not claimed" with
     # 1 query -- where an aged-out start takes the SAME departure note at both instants. A note is
     # still the right level, for the opposite reason: this arm is transient and self-clearing, so an
-    # err would demand an action the next run already performs. NOT fixed here: the clause's text,
-    # which calls such a ride "outside the 45d lookback" when its start is in the future (issue
-    # i-20261202-204139, option (b) -- a branch for a state the archive has never held).
+    # err would demand an action the next run already performs.
+    #
+    # The two arms therefore get two clauses (issue i-20261202-204139, option (b)). What the one
+    # shared clause cost was not only its label: its FIRST number is the census of rides this
+    # route has abandoned FOR GOOD, and it counted the transient arm in -- so one clock-skewed
+    # start read as one more permanently-lost ride, under a reason ("outside the 45d lookback")
+    # that was untrue of it, in a line the coach is handed. `now - t == 0` satisfies `in_window`,
+    # so every excluded ride is strictly one side or the other and this split is exhaustive.
     unclaimed = [(pid, t) for (pid, t) in _polar_indoor_starts(polar_in)
                  if not any(abs(t - h) <= MATCH_S for h in have)]
     in_window = [0 <= now - t <= LOOKBACK_D * 86400 for (_pid, t) in unclaimed]
     unmatched = [r for (r, ok) in zip(unclaimed, in_window) if ok]
     notes = []
-    outside = [pid for ((pid, _t), ok) in zip(unclaimed, in_window) if not ok]
+    outside = [pid for ((pid, t), ok) in zip(unclaimed, in_window) if not ok and now - t > 0]
+    ahead = [pid for ((pid, t), ok) in zip(unclaimed, in_window) if not ok and now - t < 0]
     if outside:
         # Capped, newest first, with the elision said out loud. `unclaimed` is rebuilt from the
         # WHOLE of polar/incoming every run and nothing leaves `outside` but a late Hub row, so
@@ -261,6 +267,14 @@ def _anonymous_pass(api, app, jsk, rows, polar_in, stored=(), now=None):
         named, extra = outside[:6], len(outside) - 6
         notes.append("%d unpaired outside the %dd lookback, unresolved (%s%s)"
                      % (len(outside), LOOKBACK_D, ", ".join(named),
+                        ", +%d more" % extra if extra > 0 else ""))
+    if ahead:
+        # Same cap, same count-first shape and the same level as the clause above, for the reasons
+        # given there -- and capped and not special-cased to one ride, because a clock that is
+        # skewed is skewed for every start it stamps, not for one.
+        named, extra = ahead[:6], len(ahead) - 6
+        notes.append("%d unpaired whose start is in the future, unresolved (%s%s)"
+                     % (len(ahead), ", ".join(named),
                         ", +%d more" % extra if extra > 0 else ""))
     if len(unmatched) > MAX_WINDOWS:
         # Newest first, so a ceiling hit drops the rides nobody is about to read -- but it is still
