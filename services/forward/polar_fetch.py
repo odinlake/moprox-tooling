@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "forward"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import errlog
+from arrival import stored_at   # the one arrival clock, shared with technogym_fetch (lib/arrival.py)
 # errlog stays OUTSIDE the guard below: it has no dependency of its own, and it is what reports a
 # failure of the rest, so it cannot be inside what it reports on.
 #
@@ -143,16 +144,22 @@ def store_raw(ex, hr):
     prefix as the ONLY copy, destroying an exercise Polar's 90-day listing may no longer serve.
     A failed write is re-raised unchanged, and the temporary is removed first because the same
     sweeper would otherwise commit the debris. Staging and then copying BACK over the destination
-    would re-open the same window: the move must be the rename, not a second write."""
+    would re-open the same window: the move must be the rename, not a second write.
+
+    `stored_at` is the instant the exercise FIRST entered the archive, UTC with +00:00, from
+    lib/arrival.py (the convention is in its docstring). A re-store on retry keeps the first value;
+    until 2026-12-04 this wrote the host's naive local clock and restamped it every time."""
     INCOMING.mkdir(parents=True, exist_ok=True)
     fid = re.sub(r"[^A-Za-z0-9_-]", "_", str(ex.get("id") or ex.get("start_time", "ex"))[:40])
     dest = INCOMING / ("exercise_%s.json" % fid)
+    rec = {"summary": ex, "hr": hr, "samples": samples_by_name(ex)}
+    at = stored_at(dest)         # read BEFORE the temp file exists and before dest is replaced
+    if at is not None:
+        rec["stored_at"] = at    # last key, so the file tail keeps its shape
     fd, tmp = tempfile.mkstemp(dir=str(INCOMING), prefix="." + dest.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            json.dump({"summary": ex, "hr": hr, "samples": samples_by_name(ex),
-                       "stored_at": time.strftime("%Y-%m-%dT%H:%M:%S")}, f,
-                      separators=(",", ":"))
+            json.dump(rec, f, separators=(",", ":"))
         os.chmod(tmp, 0o644)     # write_text() made these world-readable; mkstemp() makes them 0600
         os.replace(tmp, dest)
     except BaseException:

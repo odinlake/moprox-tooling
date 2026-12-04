@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import errlog
+from arrival import stored_at   # the one arrival clock, shared with polar_fetch (lib/arrival.py)
 
 ENV      = Path.home() / ".config/claude-dev/mywellness.env"
 CARDIO   = Path.home() / "projects/private-data/technogym/cardio"   # compact per-session record
@@ -256,31 +257,6 @@ def compact_record(detail, cardios):
         "sport": "run" if eq == "Treadmill" else (eq or "").lower(),
         "activities": acts,
     }
-
-
-def stored_at(dest, now=None):
-    """The instant this session FIRST entered the archive, UTC with an explicit offset (as
-    `startedOn` carries one), or None when that instant is not known.
-
-    `startedOn` is the machine's session clock; nothing in a record said when it ARRIVED, and the
-    journal does not either: run.py's PRE_RUN runs this fetcher with its output discarded, so 16
-    of the 17 records that landed 2026-10-14..12-04 have no dated line anywhere. polar_fetch's
-    store_raw has stamped `stored_at` since 2026-08-27; this is the same field.
-
-    It is an ARRIVAL clock, so a rewrite (--backfill re-walks every id) carries the existing value
-    over rather than restamping. For the same reason a record that predates this field stays
-    without one when rewritten: stamping it "now" would date an old arrival to the backfill.
-    """
-    if dest.exists():
-        try:
-            return json.loads(dest.read_text()).get("stored_at")
-        except Exception as exc:
-            # The old copy is unreadable and is about to be replaced by a good one; its arrival
-            # instant is lost with it. Say so, and leave the field absent rather than guess.
-            errlog.err(f"technogym: {dest.name} exists but is unreadable — rewriting it without "
-                       f"a stored_at, since its first arrival can no longer be established", exc)
-            return None
-    return (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
 
 
 def probe_exists(s, uid, tok, cult, idcr):
