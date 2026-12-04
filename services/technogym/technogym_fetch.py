@@ -38,7 +38,7 @@ All of it is re-fetchable from the API if ever wanted. Result: ~1 KB/session vs 
   --first-idcr N    where a cold/backfill walk starts (default 1000, the account's first session)
 """
 import argparse, json, os, sys, time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -258,6 +258,31 @@ def compact_record(detail, cardios):
     }
 
 
+def stored_at(dest, now=None):
+    """The instant this session FIRST entered the archive, UTC with an explicit offset (as
+    `startedOn` carries one), or None when that instant is not known.
+
+    `startedOn` is the machine's session clock; nothing in a record said when it ARRIVED, and the
+    journal does not either: run.py's PRE_RUN runs this fetcher with its output discarded, so 16
+    of the 17 records that landed 2026-10-14..12-04 have no dated line anywhere. polar_fetch's
+    store_raw has stamped `stored_at` since 2026-08-27; this is the same field.
+
+    It is an ARRIVAL clock, so a rewrite (--backfill re-walks every id) carries the existing value
+    over rather than restamping. For the same reason a record that predates this field stays
+    without one when rewritten: stamping it "now" would date an old arrival to the backfill.
+    """
+    if dest.exists():
+        try:
+            return json.loads(dest.read_text()).get("stored_at")
+        except Exception as exc:
+            # The old copy is unreadable and is about to be replaced by a good one; its arrival
+            # instant is lost with it. Say so, and leave the field absent rather than guess.
+            errlog.err(f"technogym: {dest.name} exists but is unreadable — rewriting it without "
+                       f"a stored_at, since its first arrival can no longer be established", exc)
+            return None
+    return (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+
+
 def probe_exists(s, uid, tok, cult, idcr):
     """True / False / None — exists, definitively gone, or we could not tell.
 
@@ -378,7 +403,11 @@ def main():
                     if cd:
                         cardios.append(cd)
             rec = compact_record(detail, cardios)
-            (CARDIO / f"{idcr}.json").write_text(json.dumps(rec, separators=(",", ":")))
+            dest = CARDIO / f"{idcr}.json"
+            at = stored_at(dest)
+            if at:
+                rec["stored_at"] = at
+            dest.write_text(json.dumps(rec, separators=(",", ":")))
             seen.add(idcr); ok += 1
             sp = sum(len(a["speed_kph"]) for a in rec["activities"])
             print(f"  [{ok}/{len(todo)}] {ymd} idCr={idcr}: {len(rec['activities'])} activity, {sp} speed pts", flush=True)
