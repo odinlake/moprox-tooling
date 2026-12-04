@@ -716,6 +716,49 @@ def raise_incident(lane, detail, argv=None):
     return True
 
 
+def fold_implied(lanes, breached):
+    """Fold a breach into the lane that implies it, when BOTH breached in this run.
+
+    `breached` is [(lane, detail)] in file order. A lane may name `"implied_by": "<lane>"`: its own
+    breach follows from that lane's (technogym-cardio's newest record is never newer than polar's,
+    so one missed week of training breaches both). Two incidents for one event read as two
+    measurements, so when the named lane has breached too, this one is not raised; its detail is
+    appended to the implying lane's instead. If the named lane is ok, errored, of an unknown kind
+    or absent, nothing is folded and the lane is raised as always — the fold only ever acts on two
+    breaches that already exist, so it cannot hide one.
+
+    Returns (to_raise, folded): [(lane, detail)] to raise, and {folded lane name: lane it went to}.
+    An `implied_by` naming no lane in the file is a typo that would otherwise disable the fold
+    without a word, so it is an err on every run, breach or not.
+    """
+    names = {l.get("name") for l in lanes}
+    for l in lanes:
+        imp = l.get("implied_by")
+        if imp is not None and (imp not in names or imp == l.get("name")):
+            errlog.err(f"freshness: lane {l.get('name')} has implied_by {imp!r}, which names no "
+                       f"other lane in {LANES.name} — its breaches are NOT folded and are raised "
+                       f"on their own", ValueError(imp))
+    by_name = {l["name"]: l for l, _ in breached}
+    folded = {}
+    for l, _ in breached:
+        imp = l.get("implied_by")
+        if imp in by_name and imp != l["name"] and "implied_by" not in by_name[imp]:
+            folded[l["name"]] = imp
+        elif imp in by_name and imp != l["name"]:
+            # A chain or a ring would need a rule for where the detail ends up; no lane has one, so
+            # say so rather than guess, and raise both.
+            errlog.err(f"freshness: lane {l['name']} is implied_by {imp!r}, which itself has an "
+                       f"implied_by — chains are not folded, both are raised", ValueError(imp))
+    extra = {}
+    for l, detail in breached:
+        if l["name"] in folded:
+            extra.setdefault(folded[l["name"]], []).append(
+                f"; also covers lane {l['name']}: {detail}")
+    to_raise = [(l, detail + "".join(extra.get(l["name"], [])))
+                for l, detail in breached if l["name"] not in folded]
+    return to_raise, folded
+
+
 def main():
     live = may_raise(sys.argv[1:])
     skips = errlog.Skips("freshness: reading lane files")
@@ -725,8 +768,9 @@ def main():
         errlog.err(f"freshness: cannot read {LANES} — NO lane is being checked", exc)
         return 1
 
-    breaches = 0
-    for lane in cfg.get("lanes", []):
+    lanes = cfg.get("lanes", [])
+    breached = []                                   # (lane, detail), in file order
+    for lane in lanes:
         fn = KINDS.get(lane.get("kind"))
         if fn is None:
             errlog.err(f"freshness: lane {lane.get('name')} has unknown kind "
@@ -739,11 +783,20 @@ def main():
             errlog.err(f"freshness: check for lane {lane.get('name')} raised", exc)
             continue
         if detail:
-            breaches += 1
-            print(f"STALE  {lane['name']}: {detail}")
-            raise_incident(lane, detail)
+            breached.append((lane, detail))
         else:
             print(f"ok     {lane['name']}")
+
+    # Raising waits until every lane has been checked: a fold needs to know whether the implying
+    # lane breached, and that lane may come later in the file (polar does, after technogym-cardio).
+    to_raise, folded = fold_implied(lanes, breached)
+    for lane, detail in breached:
+        into = folded.get(lane["name"])
+        print(f"STALE  {lane['name']}: {detail}"
+              + (f"  [folded into lane {into}: one incident, raised there]" if into else ""))
+    for lane, detail in to_raise:
+        raise_incident(lane, detail)
+    breaches = len(breached)
 
     if not live:
         print(f"NOT RAISING: this process is in {raising_unit()!r}, not {OWN_UNIT!r}, so nothing "
@@ -756,7 +809,7 @@ def main():
     # a count across every lane's files and "ALL n records unusable" is not a claim this loop is in
     # a position to make. A lane with nothing left readable already breaches on its own, at err.
     skips.report()
-    print(f"{breaches} breach(es) across {len(cfg.get('lanes', []))} lane(s)")
+    print(f"{breaches} breach(es) across {len(lanes)} lane(s)")
     return 0            # breaches are reported as incidents, not as a unit failure
 
 
