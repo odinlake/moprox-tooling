@@ -253,7 +253,10 @@ def _log_usage(agent, j):
 # coach runs, on EVERY path (a new session via polar_fetch, and a Telegram reply via route.py — the
 # reply usually comes later, which is exactly when the trace has landed). Cheap: ~3 s, and it fetches
 # nothing when there is nothing new. Never allowed to block or fail the agent.
-PRE_RUN = {"coach": [sys.executable, str(HOME / "projects/moprox-tooling/services/technogym/technogym_fetch.py")]}
+# The fetcher is the one in the tree THIS file runs from. It used to name ~/projects/moprox-tooling,
+# the shared development checkout, which is pulled every week or two: production's event-driven
+# path (most technogym writes) ran a fetcher up to 30 commits behind the nightly unit's /opt copy.
+PRE_RUN = {"coach": [sys.executable, str(Path(__file__).resolve().parents[1] / "technogym/technogym_fetch.py")]}
 
 
 def _pre_run(agent):
