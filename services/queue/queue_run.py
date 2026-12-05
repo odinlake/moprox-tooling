@@ -38,6 +38,14 @@ STATE_DIR = Path(os.environ.get("QUEUE_STATE_DIR", Path.home() / ".local/state")
 DAY = 86400
 
 
+def slot(t):
+    """The minute a run-start instant fell in. systemd starts a bare OnCalendar timer some seconds
+    into its minute, so a gate that is an exact multiple of the timer's period (24 h, min_gap_h)
+    must compare minute slots: on raw seconds, a later run that starts earlier in its minute misses
+    by seconds and waits a whole further period. Same fix as incident_triage.recheck()."""
+    return int(t) // 60 * 60
+
+
 def conf(role):
     c = json.loads(CONF.read_text())[role]
     try:
@@ -128,7 +136,7 @@ def planner_due(items, st, c, now, force=False):
     `seen` maps id -> the issue's `updated` stamp when the planner last had it in a batch. An item
     it chose to keep is therefore not re-read three times a day; it comes back when someone adds
     to it, or once a day regardless so nothing is parked forever on one reading."""
-    runs = [t for t in st.get("runs", []) if now - t < DAY]
+    runs = [t for t in st.get("runs", []) if slot(now) - slot(t) < DAY]
     last = max(runs, default=0)
     fresh = [i for i in items if st.get("seen", {}).get(i["id"]) != i.get("updated")]
     urgent = [i for i in fresh if i.get("urgent")]
@@ -144,7 +152,7 @@ def planner_due(items, st, c, now, force=False):
         return False, "nothing new since the last run"
     if len(runs) >= c["max_runs_per_day"]:
         return False, "%d runs in 24 h (cap %d)" % (len(runs), c["max_runs_per_day"])
-    if now - last < c["min_gap_h"] * 3600:
+    if slot(now) - slot(last) < c["min_gap_h"] * 3600:
         return False, "last run %.1f h ago (gap %g h)" % ((now - last) / 3600, c["min_gap_h"])
     return True, "%d new" % len(fresh) if fresh else "daily re-read"
 
@@ -250,7 +258,7 @@ def run_dev(c, dry, force):
     if not keep:
         print("queue-dev: queue empty")
         return 0
-    runs = [t for t in st.get("runs", []) if now - t < DAY]
+    runs = [t for t in st.get("runs", []) if slot(now) - slot(t) < DAY]
     if len(runs) >= c["max_runs_per_day"] and not force:
         print("queue-dev: %d waiting, not running: %d runs in 24 h" % (len(keep), len(runs)))
         return 0

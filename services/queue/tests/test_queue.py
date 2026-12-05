@@ -34,6 +34,23 @@ assert due([item("a", "u2")], {"runs": [now - 8 * H], "seen": {"a": "u1"}})[0]
 assert due([item("a")], {"runs": [now - 25 * H], "seen": {"a": "u1"}})[0]
 assert not due([item("a", urgent=True)], {"runs": [now - 2 * H], "seen": {"a": "u1"}})[0]  # urgent, already seen
 
+# Gates that are a multiple of the timer period compare minute SLOTS: two runs of the same slot,
+# each anywhere in its minute, are exactly the gate apart. Counted over the whole 60x60 grid, and
+# one slot short must refuse over the whole grid too (a deleted gate also clears 3600).
+base = 1_000_020 // 60 * 60
+def grid(st_of, at=base, cc=c, urgent=False):
+    return sum(q.planner_due([item("a", urgent=urgent)], st_of(a), cc, at + b)[0]
+               for a in range(60) for b in range(60))
+gap = int(c["min_gap_h"] * H)
+assert grid(lambda a: {"runs": [base - gap + a], "seen": {}}) == 3600          # min_gap_h, on the slot
+assert grid(lambda a: {"runs": [base - gap + 60 + a], "seen": {}}) == 0        # one minute short
+cap = lambda a, edge: {"runs": [base - edge + a] + [base - 8 * H * k for k in (1, 2)], "seen": {}}
+assert c["max_runs_per_day"] == 3 and gap <= 8 * H
+assert grid(lambda a: cap(a, q.DAY)) == 3600                                   # day window, on the slot
+assert grid(lambda a: cap(a, q.DAY - 60)) == 0                                 # still three in 24 h
+# urgent_min_gap_h is smaller than the period and stays on raw seconds
+assert grid(lambda a: {"runs": [base - 1800 + a], "seen": {}}, urgent=True) == 1830
+
 # dev: two failures or stale days go back to the planner, never anywhere else
 from datetime import datetime, timezone
 iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()
@@ -49,4 +66,28 @@ q.save("dev", {"runs": [t] * 99, "attempts": {"failed": 2, "gone": 1}})   # run 
 assert q.run_dev(q.conf("dev"), False, False) == 0
 assert sorted(f["id"] for f in sent) == ["failed", "stale"] and all(f["owner"] == "planner" for f in sent)
 assert q.load("dev")["attempts"] == {}
+# dev's day window is slot-quantised too: 16 runs, the oldest exactly 24 h of slots ago, clear the
+# cap whichever second of the minute either run landed in; one minute younger and all 3600 refuse.
+import io, contextlib
+dc = q.conf("dev")
+def dev_grid(edge):
+    n = 0
+    for a in range(60):
+        for b in range(60):
+            q.time.time = lambda b=b: base + b
+            q.save("dev", {"runs": [base - edge + a] + [base - 1800 * k for k in range(1, dc["max_runs_per_day"])],
+                           "attempts": {}})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert q.run_dev(dc, True, False) == 0
+            n += "would work fresh" in out.getvalue()
+            assert ("would work" in out.getvalue()) != ("runs in 24 h" in out.getvalue())
+    return n
+real_time = q.time.time
+rows[:] = [{"id": "fresh", "owner": "dev", "owner_since": iso(base - 3600)}]
+try:
+    assert dev_grid(q.DAY) == 3600
+    assert dev_grid(q.DAY - 60) == 0
+finally:
+    q.time.time = real_time
 print("ok: queue gates")
