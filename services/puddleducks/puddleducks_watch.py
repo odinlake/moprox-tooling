@@ -73,6 +73,8 @@ POOL = os.environ.get("PD_POOL", "Aspire Centre")
 STATE = Path.home() / ".local/share/moprox/puddleducks-watch.json"
 # How often to say "that place is STILL open" while nothing has changed. See main().
 REMIND_EVERY_S = float(os.environ.get("PD_REMIND_EVERY_H", "48")) * 3600.0
+# puddleducks-watch.timer's two OnCalendar instants, host local. See firing().
+FIRINGS = ((8, 10), (19, 40))
 # When the week rolls over. Sunday's class is the target all week; once it has been and gone the
 # target becomes the Sunday after, and the cadence starts again from nothing (operator, 2026-09-19).
 ROLLOVER_HOUR = int(os.environ.get("PD_ROLLOVER_HOUR", "18"))
@@ -284,6 +286,31 @@ def target_sunday(now):
     return now.date() + datetime.timedelta(days=ahead)
 
 
+def firing(t):
+    """The scheduled firing the instant `t` belongs to: the latest FIRINGS time at or before it.
+
+    The cadence gate compares REMIND_EVERY_S (48 h) against the gap between two instants taken in
+    two different runs of this job, and 48 h is an exact multiple of the gap between two same-arm
+    firings -- so on raw seconds the comparison is decided by where in each run its instant was
+    taken, and a miss by one second costs a whole further firing: 11.5 h.
+
+    The two instants are not even taken at the same point in a run. `last_courtesy_alert` is
+    stamped AFTER the Telegram send; the gate is read BEFORE the portal scrape that precedes it.
+    Over 2026-11-28..12-05 this job's runs took 45..168 s, so that offset alone is up to ~3 min,
+    one-sided in the direction that refuses, on top of the timer's own AccuracySec=5min jitter.
+    Driven over the 289 lag pairs in 0..480 s, the raw gate released on only 153 -- exactly the
+    pairs where the gate read sat at least as deep into its run as the stamp had.
+
+    Flooring both instants to their firing removes the run's duration and the timer's jitter
+    together, because a whole run falls inside one firing's cell. NOT exact across a DST change: a
+    same-arm 48 h gap becomes 47 h in spring, which defers one reminder by one firing, once a year.
+    """
+    d = datetime.datetime.fromtimestamp(t)
+    today = [d.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in FIRINGS]
+    past = [c for c in today if c <= d]
+    return (max(past) if past else max(today) - datetime.timedelta(days=1)).timestamp()
+
+
 def matches(offer):
     """Is this offered courtesy class the one being watched for?
 
@@ -437,7 +464,7 @@ def main():
     if state.get("cycle") != cycle:
         state.update({"cycle": cycle, "last_courtesy_alert": 0, "sunday_said": False})
     last = float(state.get("last_courtesy_alert") or 0)
-    due = (time.time() - last) >= REMIND_EVERY_S if last else True
+    due = (firing(time.time()) - firing(last)) >= REMIND_EVERY_S if last else True
     # Sunday morning gets one guaranteed mention whatever the 48-hour clock says: it is the last
     # morning on which the thing can still be acted on.
     sunday_push = (now.date().isoformat() == cycle and now.hour < SAME_DAY_CUTOFF_HOUR
