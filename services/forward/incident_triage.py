@@ -64,13 +64,28 @@ def recheck(prev, i, now):
     `last_seen` is MICROSECONDS (as in incident_digest, which divides it by 1e6); `prev["at"]` is
     seconds. Comparing them raw makes the "newer than the verdict" test vacuously true, which would
     re-open keys whose last occurrence PREDATES the verdict the agent gave with that occurrence in
-    front of it -- 2 of the 6 recurred keys in the live queue on 2026-10-29."""
+    front of it -- 2 of the 6 recurred keys in the live queue on 2026-10-29.
+
+    The COOLDOWN compares `now` with `at`, and both are a run-START instant of this same hourly
+    timer (main() takes `now = int(time.time())`; apply() stores it as `at`). The start moves
+    inside the minute `OnCalendar=*-*-* *:45:00` names -- measured on claude-dev 2026-11-10..12-05,
+    608 starts, all at :45, start second 0..33 -- so `now - at >= 24 h` is decided by the
+    difference of two start jitters, and since the period divides the gate exactly, a miss by
+    seconds waits a whole further hour. Of the 584 same-hour start pairs 24 h apart, the later run
+    starts earlier in its minute in 256 (43.8%). It has cost one: lane-technogym-cardio's verdict
+    was stamped by the 2026-12-03T12:45:10Z run, the 12-04T12:45:00Z run was 86390 s later, 10 s
+    short, and printed `nothing new`; the 13:45:16Z run took it and acked at 13:45:36Z, 1.00 h
+    late. So compare the minute SLOTS the timer spec names, not the raw seconds: two runs of the
+    same slot then measure as exactly RECHECK_H apart whichever of them jittered further. The
+    cooldown's floor drops from 86400 s to 86400 - (second of the minute `at` landed in), i.e. at
+    worst 86341 s = 23.98 h, so the ~24-a-day flood the paragraph above bounds stays bounded."""
     if not prev:
         return True
     if not i.get("recurred_after_ack"):
         return False                                # known and quiet, or never acked: nothing new
     at = int(prev.get("at") or 0)
-    return int(i.get("last_seen") or 0) / 1e6 > at and now - at >= RECHECK_H * 3600
+    slot, now_slot = at // 60 * 60, int(now) // 60 * 60
+    return int(i.get("last_seen") or 0) / 1e6 > at and now_slot - slot >= RECHECK_H * 3600
 
 
 def fetch():
