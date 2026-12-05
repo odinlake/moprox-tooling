@@ -23,6 +23,7 @@ STATE     = Path.home() / ".local/state/moprox-dev/axis-count.json"
 CAPACITY  = 32
 WARN_OVER = int(os.environ.get("AXIS_WARN_OVER", 25))
 REPEAT_H  = float(os.environ.get("AXIS_WARN_REPEAT_H", 24))
+TIMER_S   = 3600                # moprox-axis-count.timer: OnCalendar=hourly
 
 
 def sessions():
@@ -46,6 +47,15 @@ def send(text, dry):
     return True
 
 
+def repeat_due(now, warned_at):
+    """True when the last warning is REPEAT_H old, counted in firings of moprox-axis-count.timer.
+    REPEAT_H is a whole number of the timer's periods and the timer starts each run 0..120 s late
+    (RandomizedDelaySec), so on raw seconds a run that starts earlier in its window than the one
+    that warned misses by seconds and stays silent a further hour. Both instants are floored to the
+    timer's grid; a minute slot (queue_run.slot) is too fine for a delay over 60 s."""
+    return int(now) // TIMER_S * TIMER_S - int(warned_at) // TIMER_S * TIMER_S >= REPEAT_H * 3600
+
+
 def main():
     dry = "--dry" in sys.argv
     try:
@@ -61,7 +71,7 @@ def main():
     print(f"axis: {n}/{CAPACITY} chats open (warn over {WARN_OVER})")
     try:
         if n > WARN_OVER:
-            if now - float(st.get("warned_at") or 0) > REPEAT_H * 3600:
+            if repeat_due(now, float(st.get("warned_at") or 0)):
                 send(f"MX Axis Mundi has {n}/{CAPACITY} chats open. At {CAPACITY} new chats silently "
                      f"fail to start. Archive the ones you are done with in the app; they can be "
                      f"unarchived later.", dry)

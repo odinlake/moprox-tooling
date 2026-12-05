@@ -44,6 +44,8 @@ YIELD_BP = float(os.environ.get("MARKET_YIELD_BP", "20"))
 FX_PCT = float(os.environ.get("MARKET_FX_PCT", "2"))
 HY_LEVEL = float(os.environ.get("MARKET_HY_LEVEL", "5.0"))       # % OAS; tier 2 at 7
 HY_JUMP_BP = float(os.environ.get("MARKET_HY_JUMP_BP", "75"))
+HY_EVERY_S = 6 * 3600           # FRED publishes once a day
+TIMER_S = 1200                  # market-alert.timer: OnCalendar=*:00/20
 
 INDICES = {"^GSPC": "S&P 500", "^NDX": "Nasdaq 100", "^FTSE": "FTSE 100",
            "^STOXX50E": "Euro Stoxx 50", "^N225": "Nikkei 225"}
@@ -95,6 +97,15 @@ def headlines(n=3):
         return []
 
 
+def hy_due(now, checked):
+    """True when the last FRED fetch is HY_EVERY_S old, counted in firings of market-alert.timer.
+    The gate is an exact multiple (18) of the timer's period, and the timer starts each run 0..60 s
+    late (RandomizedDelaySec, measured 2..87 s), so on raw seconds a run that starts earlier in its
+    window than the stamped one misses by seconds and waits a further 20 min. Both instants are
+    floored to the timer's grid; a minute slot (queue_run.slot) is too fine for a delay over 60 s."""
+    return int(now) // TIMER_S * TIMER_S - int(checked) // TIMER_S * TIMER_S >= HY_EVERY_S
+
+
 def checks(state):
     """Every tripped signal as (key, tier, line)."""
     out = []
@@ -118,7 +129,7 @@ def checks(state):
         out.append((f"GBP:{q[3]}", tier, f"Sterling {q[1]:.4f} $, {q[0]:+.1f}% on the day"))
     # FRED publishes once a day and is slow to answer; every 20 min would be pure load.
     h = None
-    if time.time() - float(state.get("_hy_checked", 0)) >= 6 * 3600:
+    if hy_due(time.time(), float(state.get("_hy_checked", 0))):
         h = hy_spread()
         if h:
             state["_hy_checked"] = time.time()
