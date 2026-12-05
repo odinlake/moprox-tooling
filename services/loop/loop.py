@@ -1364,6 +1364,24 @@ INCIDENTS_URL = os.environ.get("LOOP_INCIDENTS_URL",
                                "http://logview.lan:8016/api/incidents?window=7d&limit=8")
 
 
+def _triaged(i):
+    """" — triaged "noise" 4 h ago, recurred since", or "" for a row nobody has dispositioned.
+
+    `acked_at` is journald's MICROSECOND epoch, like `first_seen`/`last_seen` and unlike
+    `age_hours`; rendered as an age for the same reason those are. A verdict with an unreadable or
+    future `acked_at` still shows — the verdict is the load-bearing part — just without the age.
+    """
+    v = str(i.get("ack_verdict") or "").strip()
+    if not v:
+        return ""
+    try:
+        h = (time.time() - float(i.get("acked_at")) / 1e6) / 3600.0
+    except (TypeError, ValueError):
+        h = -1.0
+    when = "" if h < 0 else (f" {h:.0f} h ago" if h < 48 else f" {h / 24:.0f} d ago")
+    return f' — triaged "{_clip(v, 24)}"{when}{", recurred since" if i.get("recurred_after_ack") else ""}'
+
+
 def open_incidents():
     """The estate's open incident queue, as a prompt block. Empty string when there is nothing.
 
@@ -1377,6 +1395,21 @@ def open_incidents():
     Not fatal, and deliberately not a task list: the agent decides whether an incident is the best
     increment this cycle. It cannot ack them (that grant is withheld on purpose), so an incident it
     investigates stays open until a human closes it.
+
+    The per-row `triaged` mark and the count in the closing sentence are the remedy named in
+    moprox-memory/incident-block-drops-the-verdict (analyst c952, verified 2026-11-16). Until this,
+    the block read six of the row's nineteen fields and then asserted "nobody has triaged them" —
+    a sentence that was true when it landed on 2026-08-14 and stopped being true on 2026-10-28,
+    when incident_triage.py started recording a verdict per key. Measured at cycle 1128: the
+    top-ranked row of the five shown, claude-dev/lane-polar, had been acked `noise` 4.3 h earlier
+    and is ranked 13 rather than 11 BECAUSE of that ack (logview's scorer adds 2 for
+    `recurred_after_ack`, moprox-memory/incident-score-terms-and-the-lane-importance-gap), so the
+    block was promoting a row on the strength of a disposition it then denied existed.
+
+    An ack does not hold: these lanes re-breach hourly, which clears `acked` and sets
+    `recurred_after_ack`. So the mark says "somebody already decided this, and it came back", which
+    is the thing worth knowing before spending a cycle on it; `acked: true` with no recurrence is
+    rendered as plain `triaged`.
     """
     import urllib.request
     try:
@@ -1407,10 +1440,15 @@ def open_incidents():
         except (TypeError, ValueError):
             when = ""
         lines.append(f"- [{i.get('score', '?')}] {i.get('host', '?')}/{i.get('unit', '?')} "
-                     f"({i.get('kind', '?')}) x{i.get('count', '?')}{when}")
+                     f"({i.get('kind', '?')}) x{i.get('count', '?')}{when}{_triaged(i)}")
+    n = sum(1 for i in rows if str(i.get("ack_verdict") or "").strip())
+    who = ("none of them carries a verdict, so nobody has looked at any of these yet"
+           if not n else
+           f"{n} of {len(rows)} carry a verdict somebody already recorded — the rest nobody has "
+           "looked at")
     return ("\n\nOPEN INCIDENTS (the estate's queue — unit failures, stale lanes, and services "
             "logging errors below err level; highest score first):\n" + "\n".join(lines)
-            + "\nThese are NOT assignments and nobody has triaged them. Investigating one is a "
+            + f"\nThese are NOT assignments, and {who}. Investigating one is a "
               "legitimate increment; so is ignoring them for something better. You cannot "
               "acknowledge them, so say plainly in your closing line if one looks urgent.")
 
