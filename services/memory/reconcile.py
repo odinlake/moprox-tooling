@@ -8,10 +8,12 @@ itself — and does the housekeeping the agents shouldn't fight over:
 
   * provenance-preserving merge  — `agents:` lists only ever GROW (never lose who learned a fact)
   * supersession + TTL           — superseded / expired facts move to archive/ (kept, not deleted)
-  * stable, budgeted hot index   — MEMORY.md is capped in size, ordered stably (alpha within scope),
-                                   with hysteresis so membership only changes on real change — this
-                                   protects prompt-caching + attention (the "keep the hot set small
-                                   AND stable" lesson)
+  * stable, budgeted hot index   — MEMORY.md is capped in size, ordered stably (alpha within scope).
+                                   The `high` tier is indexed WHOLE, cheapest row first; if it does
+                                   not fit the budget, the facts left out are named at err. Below
+                                   it, hysteresis keeps membership changing only on real change —
+                                   this protects prompt-caching + attention (the "keep the hot set
+                                   small AND stable" lesson)
   * conflict detection           — same slug touched by >=2 agents within a window, divergently,
                                    gets flagged to CONFLICTS.md for the steward (never auto-deleted)
   * CHANGES.md                   — a compact recent-activity feed the agents read at task start
@@ -28,7 +30,7 @@ _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1] / "lib"))
 import errlog  # noqa: E402  — no silent swallows; see services/lib/errlog.py
 
 MEMORY_DIR = os.environ.get("MEMORY_DIR", os.path.expanduser("~/projects/moprox-memory"))
-BUDGET_BYTES = int(os.environ.get("MEMORY_BUDGET", "9000"))   # cap on the always-loaded index
+BUDGET_BYTES = int(os.environ.get("MEMORY_BUDGET", "16000"))  # ceiling on the always-loaded index; the high tier must fit under it
 CONFLICT_DAYS = 2
 DRY = "--dry-run" in sys.argv
 TODAY = datetime.date.fromisoformat(os.environ["TODAY"]) if os.environ.get("TODAY") else None
@@ -174,16 +176,25 @@ def main():
     state_path = os.path.join(MEMORY_DIR, ".reconcile-state.json")
     prev_hot = set(json.load(open(state_path)).get("hot", [])) if os.path.exists(state_path) else set()
 
+    def line_cost(f): return 80 + len(f["desc"])
+    def is_high(f): return TIER.get(f["salience"], 2) == TIER["high"]
     def priority(f):  # higher = keep. salience, then hysteresis bonus for already-hot, then recency
         return (TIER.get(f["salience"], 2), 1 if f["name"] in prev_hot else 0, f["last_used"])
-    ranked = sorted(facts.values(), key=priority, reverse=True)
+    # `high` means "every agent sees this at session start", so the tier is admitted whole and
+    # neither incumbency nor recency ranks inside it: "was here first" froze the index for 55 days
+    # (2026-10-12 to 12-06, i-20261206-161252), and last_used is the file's mtime in this checkout,
+    # not use. Cheapest row first, name as the tie-break: if the tier ever overflows the budget the
+    # fewest facts are lost, they are the most expensive rows, and the outcome depends on neither
+    # the state file nor mtimes. normal/low fill what is left with hysteresis, as before.
+    high = sorted((f for f in facts.values() if is_high(f)), key=lambda f: (line_cost(f), f["name"]))
+    rest = sorted((f for f in facts.values() if not is_high(f)), key=priority, reverse=True)
     hot, used = [], 0
-    for f in ranked:
-        line_len = 80 + len(f["desc"])
-        if used + line_len <= BUDGET_BYTES:
-            hot.append(f["name"]); used += line_len
+    for f in high + rest:
+        if used + line_cost(f) <= BUDGET_BYTES:
+            hot.append(f["name"]); used += line_cost(f)
     hotset = set(hot)
     cold = [f for f in facts.values() if f["name"] not in hotset]
+    dropped_high = [f for f in high if f["name"] not in hotset]
 
     # group hot by scope, stable alpha order within a scope (quiet diffs -> prompt-cache friendly)
     def glyphs(f): return "".join(GLYPH.get(a, "") for a in f["agents"]) or "·"
@@ -205,7 +216,17 @@ def main():
     idx = "\n".join(out).rstrip() + "\n"
 
     print(f"reconcile: {len(facts)} facts, {len(hot)} hot ({used}/{BUDGET_BYTES} B), {len(cold)} cold, "
-          f"{len(conflicts)} conflicts" + (" [dry-run]" if DRY else ""))
+          f"{len(conflicts)} conflicts, {len(dropped_high)} high dropped"
+          + (": " + ", ".join(f["name"] for f in dropped_high) if dropped_high else "")
+          + (" [dry-run]" if DRY else ""))
+    if dropped_high:
+        # A standing condition someone must act on, so it repeats on every run while it lasts.
+        # Exit status stays 0 and the index is still written.
+        errlog.err(f"high tier does not fit the index: {len(high)} high facts need "
+                   f"{sum(line_cost(f) for f in high)} B, MEMORY_BUDGET is {BUDGET_BYTES} B; "
+                   f"{len(dropped_high)} left out of MEMORY.md: "
+                   + ", ".join(f"{f['name']} ({line_cost(f)} B)" for f in dropped_high)
+                   + ". Demote one out of high or shorten a description; do not just raise MEMORY_BUDGET")
     if not DRY:
         open(os.path.join(MEMORY_DIR, "MEMORY.md"), "w", encoding="utf-8").write(idx)
         json.dump({"hot": sorted(hotset), "ts": today().isoformat()}, open(state_path, "w"))

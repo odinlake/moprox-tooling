@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""reconcile.py step 6: the high tier is indexed whole, and a high fact left out is named at err.
+
+    python3 services/memory/test_high_tier.py
+
+MEMORY.md was byte-identical except for its cold counter for 55 days (2026-10-12 to 12-06) because
+an already-indexed high fact outranked every newer one, so 13 of 44 high facts could never get in
+(i-20261206-161252). What must hold now, driving the shipped file as a child over a temp store:
+a planted high fact is admitted while the state file lists other high facts as hot; an overflowing
+high tier loses its longest row, not a short one, and says which at err, on dry runs too; the
+result does not depend on the state file; and below high, an incumbent still beats a newer fact.
+"""
+import json
+import os
+import atexit
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "reconcile.py"
+results = []
+
+
+def case(name, got, want):
+    ok = got == want
+    results.append(ok)
+    print(("ok   " if ok else "FAIL ") + f"{name}: got {got!r} want {want!r}")
+
+
+def store(facts, hot=None):
+    """facts: {name: (salience, desc_len, last_used)}. hot: names for the state file, or None."""
+    d = Path(tempfile.mkdtemp(prefix="reconcile-test-"))
+    atexit.register(shutil.rmtree, d, ignore_errors=True)   # best-effort cleanup of a temp store
+    for name, (sal, n, used) in facts.items():
+        (d / f"{name}.md").write_text(
+            f"---\nname: {name}\ndescription: {'x' * n}\nmetadata:\n  type: project\n"
+            f"  scope: global\n  salience: {sal}\n  last_used: {used}\n---\n\nbody\n")
+    if hot is not None:
+        (d / ".reconcile-state.json").write_text(json.dumps({"hot": sorted(hot)}))
+    return d
+
+
+def run(d, budget=None, dry=False):
+    env = {k: v for k, v in os.environ.items() if k not in ("MEMORY_BUDGET", "TODAY")}
+    env["MEMORY_DIR"] = str(d)
+    if budget is not None:
+        env["MEMORY_BUDGET"] = str(budget)
+    r = subprocess.run([sys.executable, str(SCRIPT)] + (["--dry-run"] if dry else []),
+                       env=env, capture_output=True, text=True)
+    idx = d / "MEMORY.md"
+    rows = re.findall(r"^- \[([^\]]+)\]", idx.read_text(), re.M) if idx.exists() else None
+    errs = [l for l in r.stderr.splitlines() if l.startswith("<3>")]
+    return r, rows, errs
+
+
+# --- arm A: three high incumbents hold 640 of 650 B; a newer-or-not 80 B high fact is planted.
+#     Tier is 720 B, so one row must go: the longest, and never the probe.
+A = {"inc-a": ("high", 100, "2026-12-01"), "inc-b": ("high", 100, "2026-12-01"),
+     "inc-long": ("high", 200, "2026-12-01"), "probe": ("high", 0, "2026-01-01")}
+INC = ["inc-a", "inc-b", "inc-long"]
+r, rows, errs = run(store(A, hot=INC), budget=650)
+case("A: exit status 0 on overflow", r.returncode, 0)
+case("A: probe admitted past the incumbents; longest row is the one lost", rows, ["inc-a", "inc-b", "probe"])
+case("A: summary names the dropped high fact",
+     "1 high dropped: inc-long" in r.stdout, True)
+case("A: exactly one err line", len(errs), 1)
+e = errs[0] if errs else ""
+case("A: err names the fact, its cost, the tier's bytes and the budget",
+     ("inc-long (280 B)" in e, "4 high facts need 720 B" in e, "MEMORY_BUDGET is 650 B" in e),
+     (True, True, True))
+case("A: err names no fact that is indexed", [n for n in ("inc-a", "inc-b", "probe") if n in e], [])
+case("A: err says what to do",
+     "Demote one out of high or shorten a description; do not just raise MEMORY_BUDGET" in e, True)
+
+# --- the same store with no state file, and with the state file naming the loser: same index
+_, rows_nostate, _ = run(store(A), budget=650)
+case("A: no state file, same index", rows_nostate, rows)
+_, rows_other, _ = run(store(A, hot=["inc-long", "probe"]), budget=650)
+case("A: state file naming the longest row as hot, same index", rows_other, rows)
+
+# --- recency plays no part inside high: make the longest row the newest
+A2 = dict(A, **{"inc-long": ("high", 200, "2026-12-31")})
+_, rows_new, _ = run(store(A2, hot=INC), budget=650)
+case("A: longest row newest by last_used, still the one lost", rows_new, rows)
+
+# --- dry run: same report, nothing written
+d = store(A, hot=INC)
+r, rows, errs = run(d, budget=650, dry=True)
+case("dry-run: err line still emitted", (len(errs), "inc-long (280 B)" in (errs or [""])[0]), (1, True))
+case("dry-run: summary still names it", "1 high dropped: inc-long [dry-run]" in r.stdout, True)
+case("dry-run: MEMORY.md not written", rows, None)
+
+# --- the tier fits: whole tier indexed, nothing at err, summary says 0
+r, rows, errs = run(store(A, hot=INC), budget=720)
+case("fits exactly: all four high rows indexed", rows, ["inc-a", "inc-b", "inc-long", "probe"])
+case("fits exactly: no err line", errs, [])
+case("fits exactly: summary says 0 high dropped", ", 0 high dropped\n" in r.stdout, True)
+r, rows, errs = run(store(A, hot=INC))
+case("default budget: all four indexed, 0 dropped, no err",
+     (rows, "/16000 B)" in r.stdout, ", 0 high dropped" in r.stdout, errs),
+     (["inc-a", "inc-b", "inc-long", "probe"], True, True, []))
+
+# --- equal cost inside high: name breaks the tie, whatever the state file says
+T = {"tie-a": ("high", 50, "2026-01-01"), "tie-b": ("high", 50, "2026-12-01")}
+r, rows, errs = run(store(T, hot=["tie-b"]), budget=200)
+case("tie: first by name kept, and the other named", (rows, "1 high dropped: tie-b" in r.stdout), (["tie-a"], True))
+
+# --- below high, hysteresis is unchanged: an incumbent normal beats a newer normal, and the
+#     control shows the state file is what decides it. A dropped normal is not an err.
+N = {"norm-old": ("normal", 50, "2026-01-01"), "norm-new": ("normal", 50, "2026-12-01"),
+     "top": ("high", 10, "2026-06-01")}
+r, rows, errs = run(store(N, hot=["norm-old", "top"]), budget=250)
+case("normal: incumbent beats the newer non-incumbent", rows, ["norm-old", "top"])
+case("normal: a dropped normal fact is not reported as high or at err",
+     (", 0 high dropped" in r.stdout, errs), (True, []))
+_, rows, _ = run(store(N), budget=250)
+case("normal control: with no state file the newer one wins", rows, ["norm-new", "top"])
+
+# --- high goes in before normal even when the normal fact is the incumbent
+H = {"norm-inc": ("normal", 50, "2026-12-01"), "new-high": ("high", 50, "2026-01-01")}
+_, rows, errs = run(store(H, hot=["norm-inc"]), budget=150)
+case("a high fact displaces an incumbent normal one", (rows, errs), (["new-high"], []))
+
+print(f"{sum(results)}/{len(results)} ok")
+sys.exit(0 if all(results) else 1)
