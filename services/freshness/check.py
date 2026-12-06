@@ -32,6 +32,11 @@ LANES = Path(__file__).resolve().parent / "lanes.json"
 MSGID_LANE_STALE = "6d0a9d7d5f1c4a3b8e2c74f0a1b93e55"     # must match logview/server.py
 OWN_UNIT = "freshness.service"                            # must match freshness.service
 HOUR = 3600.0
+# The whole MESSAGE of a breach record, in characters. logview serves at most 8000 chars of any
+# row (moprox-homelab services/logview/server.py, MAX_MSG) and its truncation marker says how long
+# the record was but not where the rest is, so the emitter stays under that transport and cuts the
+# lane NOTE itself, with a pointer to lanes.json. Issue i-20261206-151937.
+RECORD_MAX = 6000
 
 # Estate services sit on 10.10.10.0/24, which `no_proxy` names in CIDR form. curl parses that and
 # goes direct; urllib.request.proxy_bypass does NOT parse CIDR, so a bare urlopen to an estate IP
@@ -684,6 +689,46 @@ def may_raise(argv=()):
     return unit is None or unit == OWN_UNIT
 
 
+def breach_message(lane, detail):
+    """The MESSAGE of a lane's breach record: `lane <name> STALE: <detail> | <note>`.
+
+    Pure, so it can be tested without a journal. When the whole thing fits in RECORD_MAX chars it
+    is emitted as it always was. When it does not, the NOTE is cut at the last whitespace that fits
+    and the record ends with a marker saying how much of the note is shown and where all of it is;
+    the marker counts toward RECORD_MAX. The detail is never cut: it leads the record and is what
+    the incident list (first 300 chars) and incident_digest (first 100) show. So a detail that by
+    itself leaves no room for the marker gives a record over RECORD_MAX, with none of the note.
+    """
+    name = lane["name"]
+    head = f"lane {name} STALE: {detail}"
+    note = lane.get("note")
+    if not note:
+        return head
+    whole = f"{head} | {note}"
+    if len(whole) <= RECORD_MAX:
+        return whole
+
+    def marker(shown):
+        return (f" …[note cut: {shown} of {len(note)} chars; whole note: moprox-tooling "
+                f"services/freshness/lanes.json, lane \"{name}\"]")
+
+    # Budget against the widest marker this note can get (`shown` has at most as many digits as
+    # the total), so the real one always fits.
+    room = RECORD_MAX - len(head) - len(" | ") - len(marker(len(note)))
+    if room <= 0:
+        return head + marker(0)
+    cut = note[:room]
+    if not note[room].isspace():
+        # mid-word: back up to the last whitespace, unless the note has none to back up to
+        words = cut.rsplit(None, 1)
+        if len(words) == 2:
+            cut = words[0]
+    cut = cut.rstrip()
+    if not cut:
+        return head + marker(0)
+    return f"{head} | {cut}{marker(len(cut))}"
+
+
 def raise_incident(lane, detail, argv=None):
     """Log a journal record the sink aggregates as a lane-stale incident.
 
@@ -692,9 +737,7 @@ def raise_incident(lane, detail, argv=None):
     """
     if not may_raise(sys.argv[1:] if argv is None else argv):
         return False
-    msg = f"lane {lane['name']} STALE: {detail}"
-    if lane.get("note"):
-        msg += f" | {lane['note']}"
+    msg = breach_message(lane, detail)
     fields = [("MESSAGE_ID", MSGID_LANE_STALE), ("PRIORITY", "3"),
               ("UNIT", f"lane-{lane['name']}"), ("LANE", lane["name"]),
               ("MESSAGE", msg)]
