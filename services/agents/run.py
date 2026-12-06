@@ -56,7 +56,7 @@ DEV_DENY = ",".join("Bash(%s)" % p for p in (
     "reboot:*", "shutdown:*", "dd:*", "mkfs:*", "gh:*"))   # service mutation needs sudo (denied); read-only systemctl ok
 TRAINING_DATA = HOME / ".cache/moprox-dashboard-ghpages/dashboard/data/training"   # classified history
 CONVO_TOOL = "Bash(convo:*)"            # restricted: agents may run ONLY the `convo` helper, no free bash
-DRIVE_TOOL = "Bash(drive-put:*)"        # ...plus the one-verb Drive uploader (services/drive/drive-put)
+DRIVE_TOOL = "Bash(drive-put:*),Bash(gdrive:*)"   # the Drive CLI (services/drive): gdrive put/get/ls/find/mkdir, any size; drive-put is the old one-file verb
 SHOPPING_TOOL = "Bash(shopping:*)"      # the household shopping list in HA (services/shopping)
 YOTO_TOOL = "Bash(yoto:*)"              # bard's Yoto verb: player + playlist
 BOOKS_TOOL = "Bash(bookscout:*)"        # bard's books verb: Audible catalogue/library + review log

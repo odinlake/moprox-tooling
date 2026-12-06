@@ -116,8 +116,9 @@ HISTORY_NOTE = ("You are given only this latest message. You usually need no mor
 # Added only when the operator actually attached something: the file is already downloaded, so the
 # agent's job is to open it, not to explain that it cannot.
 FILES_NOTE = ("The attached file(s) are ALREADY downloaded to this machine at the paths shown — open "
-              "them with Read. To put one in the operator's Google Drive, run `drive-put <path> "
-              "[folder]` (uploads into Drive /agent/<folder>, default 'inbox', and prints the link). "
+              "them with Read. To put one in the operator's Google Drive, run `gdrive put <path>... "
+              "--to <folder>` (any size, several files at once; a bare folder name lands under Drive "
+              "/agent/, e.g. `--to inbox`; prints the links). "
               "If a file failed to download, say so plainly and ask them to resend.")
 
 def _reply(agent, text, reply_to, started):
