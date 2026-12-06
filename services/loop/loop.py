@@ -1589,9 +1589,12 @@ def report_halt(led, agent):
 def recent_findings(led, n=30):
     """Measured defects the analyst has published, minus the ones this agent already answered.
 
-    This is the burndown's actual backlog and the reason it exists: ~6 verified findings a day land
-    in moprox-memory, most of them naming a specific defect in a specific file, and until now
-    nothing read them back. The journal is the index, one line per fact, newest last.
+    A what's-new feed, not a backlog: the newest `n` unanswered rows of the journal's last 200,
+    newest last. Nothing here has an age, a priority or a rotation, so a finding that drops off the
+    bottom as newer ones land does not come back (decided 2026-12-06, i-20261206-071101: inflow is
+    over three times what this channel answers, so no selection rule brings them all back). The
+    backlog is the issue board, and the block says so: a finding that needs action must carry an
+    issue. The journal is the index, one line per fact.
 
     Filtered against this agent's own ledger so a landed fix stops being offered as work. The count
     of what was filtered is printed rather than dropped silently, because "nothing left to do" and
@@ -1599,10 +1602,12 @@ def recent_findings(led, n=30):
     """
     jf = MEMORY / "journals" / "analyst.jsonl"
     try:
-        lines = jf.read_text().splitlines()[-200:]
+        every = jf.read_text().splitlines()
     except OSError as exc:
-        err(f"recent_findings: cannot read {jf}, so the backlog is UNREADABLE this cycle", exc)
+        err(f"recent_findings: cannot read {jf}, so the findings are UNREADABLE this cycle", exc)
         return ""
+    lines = every[-200:]
+    older = len(every) - len(lines)
     done = set()
     for e in (led.get("accepted") or []) + (led.get("tried") or []):
         s = str(e.get("source") or "")
@@ -1625,10 +1630,16 @@ def recent_findings(led, n=30):
     if not rows:
         return ""
     tail = rows[-n:]
-    head = (f"\n\nRECENT FINDINGS (moprox-memory, newest last; {hidden} already answered by you and "
-            f"hidden; showing {len(tail)} of {len(rows)}):\n")
+    head = (f"\n\nRECENT FINDINGS (moprox-memory, newest last): the newest {len(tail)} of "
+            f"{len(rows)} unanswered in the journal's last {len(lines)} rows; {hidden} answered by "
+            f"you and hidden; "
+            + (f"{older} older rows not read" if older else "the journal has no older rows")
+            + ".\n")
     return (head + "\n".join(tail)
-            + "\nEach is a full fact at moprox-memory/<slug>.md. READ THE FILE before acting on "
+            + "\nThis is a feed, not a queue: a finding drops off the bottom as newer ones land "
+              "and does not return. If one needs action that you are not taking this cycle and it "
+              "has no issue on the board, file one (owner=dev or owner=planner) or it is lost."
+              "\nEach is a full fact at moprox-memory/<slug>.md. READ THE FILE before acting on "
               "the one-line note, which is a label, not the finding. Many are measurements with no "
               "defect to fix, some name a defect the operator must decide about, and some are "
               "already fixed and not yet recorded as such. Establishing which of those a finding "
