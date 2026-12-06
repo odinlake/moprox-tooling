@@ -32,11 +32,12 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def render(n_rows, led):
+def render(n_rows, led, slugless=()):
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "journals").mkdir()
         (Path(d) / "journals" / "analyst.jsonl").write_text("".join(
-            json.dumps({"ts": f"T{i:03d}", "slug": f"slug-{i:03d}", "note": f"note {i}"}) + "\n"
+            json.dumps({"ts": f"T{i:03d}", ("fact" if i in slugless else "slug"): f"slug-{i:03d}",
+                        "note": f"note {i}"}) + "\n"
             for i in range(n_rows)))
         old, loop.MEMORY = loop.MEMORY, Path(d)
         try:
@@ -75,6 +76,17 @@ check("short: all 12 rendered in order", slugs(short) == [f"slug-{i:03d}" for i 
 check("short: header counts", "the newest 12 of 12 unanswered in the journal's last 12 rows; "
       "0 answered by you and hidden" in head, head)
 check("short: no '0 older'", "0 older" not in head and "no older rows" in head, head)
+
+# A row keyed `fact` instead of `slug` (one live row, 2026-10-18) was dropped by a bare continue,
+# so the header's counts summed to one fewer than the rows read (i-20261206-081130). Rows 5 and 9
+# are slug-less in a 12-row journal, all read: 10 + 0 + 2 must make 12.
+odd = render(12, {}, slugless=(5, 9))
+head = next((ln for ln in odd.splitlines() if ln.startswith("RECENT FINDINGS")), "")
+check("slug-less: not rendered", len(slugs(odd)) == 10, str(slugs(odd)))
+check("slug-less: counted in the header", "the newest 10 of 10 unanswered in the journal's last 12 "
+      "rows; 0 answered by you and hidden; 2 unusable (unparseable or no slug) and skipped" in head,
+      head)
+check("no skips: header does not mention them", "unusable" not in short, short[:300])
 
 check("all answered: empty block", render(3, {"tried": [{"source": f"memory:slug-{i:03d}"}
                                                        for i in range(3)]}) == "")

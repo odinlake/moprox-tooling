@@ -74,10 +74,11 @@ def parse(path):
 
 def canon(e):
     """Tolerate hand-written journal-schema drift so no entry is silently dropped.
-    Sessions have written `name` for `slug`, `summary` for `note`, and
+    Sessions have written `name` or `fact` for `slug`, `summary` for `note`, and
     `add-fact`/`update-fact` for `add`/`update`. Canonicalise on read so every
     downstream consumer (provenance fold, CHANGES.md, conflict scan) agrees."""
     if not e.get("slug") and e.get("name"): e["slug"] = e["name"]
+    if not e.get("slug") and isinstance(e.get("fact"), str) and e["fact"]: e["slug"] = e["fact"]
     if not e.get("note") and e.get("summary"): e["note"] = e["summary"]
     a = e.get("action")
     if isinstance(a, str) and a.endswith("-fact"): e["action"] = a[:-len("-fact")]

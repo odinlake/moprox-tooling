@@ -16,7 +16,7 @@ steward can keep the shared memory clean, provenance-tagged, and bounded.
    Use these EXACT keys — they are what `reconcile.py` folds into provenance + `CHANGES.md`:
    `{"ts":"<today>","agent":"$AGENT_ID","slug":"<fact-slug>","action":"add|update|supersede","scope":"...","salience":"...","note":"<5-8 word what/why>"}`
    The key is `slug` (not `name`), the prose key is `note` (not `summary`), and `action` has no `-fact`
-   suffix. The reconciler now self-heals those three drifts on read, but write canonical so the raw log
+   suffix. The reconciler now self-heals those three drifts (and `fact` for `slug`) on read, but write canonical so the raw log
    stays greppable. A journal line is what lets **you** resume and the **other sessions** see your work —
    skip it and your fact lands on the blackboard un-attributed (blank `agents:`), invisible in `CHANGES.md`.
 

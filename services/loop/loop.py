@@ -1622,7 +1622,9 @@ def recent_findings(led, n=30):
             skips.add(exc); continue
         slug = e.get("slug")
         if not slug:
-            continue
+            # Off-protocol row (PROTOCOL.md prescribes `slug`). Counted, never dropped bare: one
+            # such row made the header's counts sum to 199 of 200 (i-20261206-081130).
+            skips.add(ValueError("journal row has no slug")); continue
         if slug in done:
             hidden += 1; continue
         rows.append(f"- {e.get('ts')} {slug}: {_clip(e.get('note'), 150)}")
@@ -1633,6 +1635,7 @@ def recent_findings(led, n=30):
     head = (f"\n\nRECENT FINDINGS (moprox-memory, newest last): the newest {len(tail)} of "
             f"{len(rows)} unanswered in the journal's last {len(lines)} rows; {hidden} answered by "
             f"you and hidden; "
+            + (f"{skips.n} unusable (unparseable or no slug) and skipped; " if skips.n else "")
             + (f"{older} older rows not read" if older else "the journal has no older rows")
             + ".\n")
     return (head + "\n".join(tail)
