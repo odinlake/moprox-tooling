@@ -119,7 +119,12 @@ def main():
     touched = {}
     for e in journ:
         slug = e.get("slug");  ag = e.get("agent")
-        if not slug: continue
+        if not slug:
+            # Still no slug after canon(): the row cannot be folded into any fact's provenance.
+            # Counted and reported once at exit, never dropped bare (i-20261206-081130).
+            errlog.skip("journal row has no slug (provenance not folded)",
+                        ValueError(f"ts {e.get('ts', '?')} agent {ag or '?'}"), total=len(journ))
+            continue
         touched.setdefault(slug, []).append(e)
         fct = facts.get(slug)
         if fct:
