@@ -1620,8 +1620,10 @@ def recent_findings(led, n=30):
             e = json.loads(ln)
         except Exception as exc:
             skips.add(exc); continue
-        slug = e.get("slug")
-        if not slug:
+        # `fact` is read as `slug`, as reconcile.canon() does (PROTOCOL.md documents the drift as
+        # self-healed), so the two readers of one row agree (i-20261206-090926).
+        slug = e.get("slug") or e.get("fact")
+        if not slug or not isinstance(slug, str):
             # Off-protocol row (PROTOCOL.md prescribes `slug`). Counted, never dropped bare: one
             # such row made the header's counts sum to 199 of 200 (i-20261206-081130).
             skips.add(ValueError("journal row has no slug")); continue

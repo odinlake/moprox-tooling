@@ -32,12 +32,13 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def render(n_rows, led, slugless=()):
+def render(n_rows, led, slugless=(), factkeyed=()):
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "journals").mkdir()
         (Path(d) / "journals" / "analyst.jsonl").write_text("".join(
-            json.dumps({"ts": f"T{i:03d}", ("fact" if i in slugless else "slug"): f"slug-{i:03d}",
-                        "note": f"note {i}"}) + "\n"
+            json.dumps({"ts": f"T{i:03d}",
+                        ("subject" if i in slugless else "fact" if i in factkeyed else "slug"):
+                        f"slug-{i:03d}", "note": f"note {i}"}) + "\n"
             for i in range(n_rows)))
         old, loop.MEMORY = loop.MEMORY, Path(d)
         try:
@@ -77,9 +78,19 @@ check("short: header counts", "the newest 12 of 12 unanswered in the journal's l
       "0 answered by you and hidden" in head, head)
 check("short: no '0 older'", "0 older" not in head and "no older rows" in head, head)
 
-# A row keyed `fact` instead of `slug` (one live row, 2026-10-18) was dropped by a bare continue,
-# so the header's counts summed to one fewer than the rows read (i-20261206-081130). Rows 5 and 9
-# are slug-less in a 12-row journal, all read: 10 + 0 + 2 must make 12.
+# A row keyed `fact` instead of `slug` (one live row, 2026-10-18) is read as its slug, the way
+# reconcile.canon() reads it (i-20261206-090926): rendered, hideable when answered, never warned.
+fk = render(12, {"tried": [{"source": "memory:slug-009"}]}, factkeyed=(5, 9))
+head = next((ln for ln in fk.splitlines() if ln.startswith("RECENT FINDINGS")), "")
+check("fact-keyed: rendered in place", slugs(fk) == [f"slug-{i:03d}" for i in range(12) if i != 9],
+      str(slugs(fk)))
+check("fact-keyed: header counts, nothing unusable", "the newest 11 of 11 unanswered in the "
+      "journal's last 12 rows; 1 answered by you and hidden" in head and "unusable" not in head,
+      head)
+
+# A row with no slug at all was dropped by a bare continue, so the header's counts summed to one
+# fewer than the rows read (i-20261206-081130). Rows 5 and 9 are slug-less in a 12-row journal,
+# all read: 10 + 0 + 2 must make 12.
 odd = render(12, {}, slugless=(5, 9))
 head = next((ln for ln in odd.splitlines() if ln.startswith("RECENT FINDINGS")), "")
 check("slug-less: not rendered", len(slugs(odd)) == 10, str(slugs(odd)))
