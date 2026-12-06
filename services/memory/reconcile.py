@@ -74,12 +74,17 @@ def parse(path):
 
 def canon(e):
     """Tolerate hand-written journal-schema drift so no entry is silently dropped.
-    Sessions have written `name` or `fact` for `slug`, `summary` for `note`, and
-    `add-fact`/`update-fact` for `add`/`update`. Canonicalise on read so every
-    downstream consumer (provenance fold, CHANGES.md, conflict scan) agrees."""
+    Sessions have written `name` or `fact` for `slug`, `summary` for `note`, `op`
+    for `action`, and `add-fact`/`update-fact` for `add`/`update`. Canonicalise on
+    read so every downstream consumer (provenance fold, CHANGES.md, conflict scan)
+    agrees. A spelling absorbed here reaches the verb's consumers too: the four
+    `op`-keyed rows defaulted to `add` in all 45 CHANGES.md lines they ever
+    rendered, across 26 published revisions, and could not be seen by the conflict
+    scan at all, which tests `action == "update"`."""
     if not e.get("slug") and e.get("name"): e["slug"] = e["name"]
     if not e.get("slug") and isinstance(e.get("fact"), str) and e["fact"]: e["slug"] = e["fact"]
     if not e.get("note") and e.get("summary"): e["note"] = e["summary"]
+    if not e.get("action") and e.get("op"): e["action"] = e["op"]
     a = e.get("action")
     if isinstance(a, str) and a.endswith("-fact"): e["action"] = a[:-len("-fact")]
     return e
