@@ -32,6 +32,10 @@ DETAIL = ("newest record is 99.9 h old (limit 44 h), at 2026-11-20T21:01:32+00:0
 MAX = check.RECORD_MAX
 
 case("RECORD_MAX stays under logview's 8000", MAX < 8000, True)
+# The other side of that bound, and the reason it is a pair: slack under the transport is note text
+# logview would have served and this emitter discards instead. At the 6000 this shipped with, the
+# ultrahuman record carried 2003 FEWER note chars than the unbounded record logview truncated.
+case("RECORD_MAX wastes little of that 8000", 8000 - MAX <= 200, True)
 
 lanes = json.loads(check.LANES.read_text())
 lanes = lanes["lanes"] if isinstance(lanes, dict) else lanes

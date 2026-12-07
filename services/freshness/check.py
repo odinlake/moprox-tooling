@@ -36,7 +36,17 @@ HOUR = 3600.0
 # row (moprox-homelab services/logview/server.py, MAX_MSG) and its truncation marker says how long
 # the record was but not where the rest is, so the emitter stays under that transport and cuts the
 # lane NOTE itself, with a pointer to lanes.json. Issue i-20261206-151937.
-RECORD_MAX = 6000
+# Every char between this and that 8000 is note text logview WOULD have served and this cuts
+# anyway, so the margin is 100 and not the 2000 it shipped with. At 6000 the one lane the bound
+# changes (ultrahuman, note 9303) carried 5886 note chars where the unbounded record reached
+# logview with 7889 — 2003 chars WORSE than no bound at all, and those 2003 held the note's only
+# mentions of the field the lane reads, of its 44 h limit, and of the sentence saying the rule
+# above them is superseded. The 100 is the price of what this repo cannot read: whether the
+# transport's bound is inclusive, and LOGVIEW_MAX_MSG (unset, so 8000 is live) being lowered a
+# little. Nothing else bounds the record below the transport — it reaches journald in one datagram,
+# whose ceiling on claude-dev is a 212992-byte sndbuf, and the incident list's 300-char slice and
+# incident_digest's 100 are prefixes of the detail, which leads and is never cut.
+RECORD_MAX = 7900
 
 # Estate services sit on 10.10.10.0/24, which `no_proxy` names in CIDR form. curl parses that and
 # goes direct; urllib.request.proxy_bypass does NOT parse CIDR, so a bare urlopen to an estate IP
