@@ -48,8 +48,11 @@ cap = lambda a, edge: {"runs": [base - edge + a] + [base - 8 * H * k for k in (1
 assert c["max_runs_per_day"] == 3 and gap <= 8 * H
 assert grid(lambda a: cap(a, q.DAY)) == 3600                                   # day window, on the slot
 assert grid(lambda a: cap(a, q.DAY - 60)) == 0                                 # still three in 24 h
-# urgent_min_gap_h is smaller than the period and stays on raw seconds
-assert grid(lambda a: {"runs": [base - 1800 + a], "seen": {}}, urgent=True) == 1830
+# urgent_min_gap_h is shorter than the period, so the only pairs that reach it are off-grid ones
+# (a Persistent=true catch-up, a --force run). It is a whole number of minutes, so it compares slots
+# too: on raw seconds the jitter difference held an urgent item for 1770 of these 3600.
+assert grid(lambda a: {"runs": [base - 1800 + a], "seen": {}}, urgent=True) == 3600
+assert grid(lambda a: {"runs": [base - 1800 + 60 + a], "seen": {}}, urgent=True) == 0
 
 # dev: two failures or stale days go back to the planner, never anywhere else
 from datetime import datetime, timezone

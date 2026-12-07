@@ -40,9 +40,13 @@ DAY = 86400
 
 def slot(t):
     """The minute a run-start instant fell in. systemd starts a bare OnCalendar timer some seconds
-    into its minute, so a gate that is an exact multiple of the timer's period (24 h, min_gap_h)
-    must compare minute slots: on raw seconds, a later run that starts earlier in its minute misses
-    by seconds and waits a whole further period. Same fix as incident_triage.recheck()."""
+    into its minute, so EVERY gate between two run starts must compare minute slots: on raw seconds,
+    a later run that starts earlier in its minute misses by seconds and waits a whole further
+    period. All three here are whole minutes (24 h, min_gap_h, urgent_min_gap_h). Being shorter than
+    the period, as urgent_min_gap_h is, does not exempt a gate: it means no pair of calendar runs
+    reaches it, so the only pairs that do are the off-grid ones -- a Persistent=true catch-up after
+    downtime, a --force run -- and those are precisely where the jitter decides. Same fix as
+    incident_triage.recheck()."""
     return int(t) // 60 * 60
 
 
@@ -145,7 +149,7 @@ def planner_due(items, st, c, now, force=False):
     if urgent:
         if len(runs) >= c["urgent_max_runs_per_day"]:
             return False, "urgent item waiting but %d runs in 24 h" % len(runs)
-        if now - last < c["urgent_min_gap_h"] * 3600:
+        if slot(now) - slot(last) < c["urgent_min_gap_h"] * 3600:
             return False, "urgent item waiting, last run %.0f min ago" % ((now - last) / 60)
         return True, "%d urgent" % len(urgent)
     if not fresh and now - last < DAY:
