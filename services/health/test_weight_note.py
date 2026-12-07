@@ -15,8 +15,8 @@ class T(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_cli(self, *args):
-        env = dict(os.environ, WEIGHT_LOG=str(self.log), AGENT_ID="coach")
+    def run_cli(self, *args, hour="7"):
+        env = dict(os.environ, WEIGHT_LOG=str(self.log), AGENT_ID="coach", WEIGHT_NOTE_HOUR=hour)
         return subprocess.run([sys.executable, str(CLI), *args], env=env,
                               capture_output=True, text=True)
 
@@ -40,20 +40,20 @@ class T(unittest.TestCase):
         self.assertEqual(json.loads(p.stdout), r)
 
     def test_tanita_is_reference(self):
-        self.run_cli("--kg", "75.4", "--time", "evening", "--scale", "tanita", "--note", "pair")
+        self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--note", "pair")
         (r,) = self.rows()
         self.assertIs(r["reference"], True)
         self.assertEqual((r["scale"], r["note"]), ("tanita", "pair"))
 
     def test_tanita_model_defaults_to_the_current_one_right_after_scale(self):
-        self.run_cli("--kg", "75.4", "--time", "evening", "--scale", "tanita")
+        self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita")
         (r,) = self.rows()
         self.assertEqual(r["model"], "HD-395")
         keys = list(r)
         self.assertEqual(keys[keys.index("scale"):], ["scale", "model", "reference", "note"])
 
     def test_tanita_model_can_name_the_old_one(self):
-        p = self.run_cli("--kg", "75.4", "--time", "evening", "--scale", "tanita",
+        p = self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita",
                          "--model", "BC-730")
         self.assertEqual(p.returncode, 0, p.stderr)
         (r,) = self.rows()
@@ -69,7 +69,7 @@ class T(unittest.TestCase):
         self.assertEqual(list(r)[-2:], ["exclude", "note"])
 
     def test_tanita_and_exclude_carry_both(self):
-        self.run_cli("--kg", "75.5", "--time", "evening", "--scale", "tanita",
+        self.run_cli("--kg", "75.5", "--time", "evening", "--reported-late", "--scale", "tanita",
                      "--exclude", "illness")
         (r,) = self.rows()
         self.assertIs(r["reference"], True)
@@ -84,8 +84,66 @@ class T(unittest.TestCase):
 
     def test_appends(self):
         self.run_cli("--kg", "73.4", "--time", "morning")
-        self.run_cli("--kg", "74.4", "--time", "evening")
+        self.run_cli("--kg", "74.4", "--time", "evening", hour="21")
         self.assertEqual([r["kg"] for r in self.rows()], [73.4, 74.4])
+
+    def live(self):
+        p = self.run_cli("--live")
+        return [json.loads(l) for l in p.stdout.splitlines()]
+
+    def test_morning_in_the_evening_is_refused_until_confirmed(self):
+        """2026-12-07: an evening reading sent at 21:36 was logged as that morning's."""
+        p = self.run_cli("--kg", "72.9", "--time", "morning", hour="21")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("ASK the operator", p.stderr)
+        self.assertFalse(self.log.exists())
+        p = self.run_cli("--kg", "72.9", "--time", "evening", hour="6")
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(self.run_cli("--kg", "72.9", "--time", "morning", "--reported-late",
+                                      hour="21").returncode, 0)
+        self.assertEqual(self.run_cli("--kg", "72.9", "--time", "morning", "--date", "2026-12-01",
+                                      hour="21").returncode, 0)
+        self.assertEqual(self.run_cli("--kg", "72.9", "--time", "unknown", hour="21").returncode, 0)
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_supersedes_replaces_a_row(self):
+        p = self.run_cli("--kg", "72.9", "--time", "morning")
+        bad = p.stderr.split()[1]
+        self.run_cli("--kg", "71.0", "--time", "morning")
+        p = self.run_cli("--kg", "72.9", "--time", "evening", "--supersedes", bad, hour="21")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.rows()[-1]["supersedes"], bad)
+        self.assertEqual([(r["time"], r["kg"]) for r in self.live()],
+                         [("morning", 71.0), ("evening", 72.9)])
+        shown = [json.loads(l) for l in self.run_cli("--show").stdout.splitlines()]
+        self.assertEqual(len(shown), 3)
+        self.assertEqual(shown[0]["superseded_by"], shown[2]["rid"])
+        # a row already corrected cannot be corrected again
+        p = self.run_cli("--kg", "70", "--time", "morning", "--supersedes", bad)
+        self.assertEqual(p.returncode, 2)
+
+    def test_supersedes_by_ts_and_unknown_ref(self):
+        self.run_cli("--kg", "72.9", "--time", "morning")
+        ts = self.rows()[0]["ts"]
+        p = self.run_cli("--kg", "73.0", "--time", "morning", "--supersedes", ts)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["kg"] for r in self.live()], [73.0])
+        p = self.run_cli("--kg", "73.0", "--time", "morning", "--supersedes", "ffffffffffff")
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_retract_leaves_no_live_row(self):
+        self.run_cli("--kg", "72.9", "--time", "morning")
+        self.run_cli("--kg", "72.9", "--time", "evening", hour="21")
+        ts = self.rows()[0]["ts"]
+        self.assertEqual(self.run_cli("--retract", ts).returncode, 2)       # no reason
+        self.assertEqual(self.run_cli("--retract", ts, "--kg", "1", "--note", "x").returncode, 2)
+        p = self.run_cli("--retract", ts[:0] + self.run_cli("--show").stdout.split('"rid": "')[1][:12],
+                         "--note", "was the evening reading")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        tomb = self.rows()[-1]
+        self.assertEqual((tomb["exclude"], tomb["kg"]), ("retracted", 72.9))
+        self.assertEqual([(r["time"], r["kg"]) for r in self.live()], [("evening", 72.9)])
 
     def test_persona_name_is_refused_and_writes_nothing(self):
         """--agent takes an estate AGENT_ID, not the persona name a prompt gave the session."""
@@ -120,8 +178,8 @@ class T(unittest.TestCase):
                      ["--kg", "73.4", "--time", "morning", "--exclude"],
                      ["--kg", "73.4", "--time", "morning", "--model", "HD-395"],   # salter
                      ["--kg", "73.4", "--time", "morning", "--scale", "salter", "--model", "BC-730"],
-                     ["--kg", "75.4", "--time", "evening", "--scale", "tanita", "--model", "hd395"],
-                     ["--kg", "75.4", "--time", "evening", "--scale", "tanita", "--model"],
+                     ["--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--model", "hd395"],
+                     ["--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--model"],
                      ["--time", "morning"]):
             p = self.run_cli(*args)
             self.assertEqual(p.returncode, 2, args)

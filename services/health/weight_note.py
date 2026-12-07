@@ -24,13 +24,27 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
     e.g. `--exclude illness` (fever, not eating or drinking normally). REASON is one short
     lowercase token, written as "exclude": "<reason>"; the detail goes in --note. Do not mark
     this in the note's prose ("ILL"): nothing reads that (i-20261125-210927).
-  - Append-only. One call, one row.
+  - Append-only. One call, one row. A wrong row is never edited or deleted; it is corrected by a
+    later row that NAMES it, the way health_note.py does it:
+      --supersedes ROW   this call's reading replaces ROW (wrong kg, wrong --time, wrong date)
+      --retract ROW      ROW should not exist at all (a duplicate, a figure he never gave)
+    ROW is the `rid` printed when a row is appended, a prefix of it, or the row's `ts`.
+    A correction written as prose in --note or in the README is read by nothing.
+  - READ the log with `--live` (corrected rows dropped) or `--show` (everything, labelled), not
+    with tail/cat: the raw file still holds every superseded row.
+  - A clock that contradicts --time is refused, for a reading logged for today: `morning` after
+    15:00 or `evening` before noon. That is a question for the operator, not a guess; if he
+    confirms, repeat with --reported-late. (2026-12-07: an evening 72.9 sent at 21:36 was logged
+    as that morning's, and there was no way to take it back.)
 
   weight_note.py --kg 73.4 --time morning
   weight_note.py --kg 75.4 --time evening --scale tanita --note "same weigh-in as the Salter 75.0"
   weight_note.py --kg 72.4 --time morning --exclude illness --note "fever 38 C since yesterday"
+  weight_note.py --kg 72.9 --time evening --supersedes 3fa9c1d20b7e --note "was logged as morning"
+  weight_note.py --retract 2026-12-07T21:36:56+00:00 --note "duplicate of the evening row"
+  weight_note.py --live | tail -5
 """
-import argparse, json, os, re, sys
+import argparse, hashlib, json, os, re, sys
 from datetime import date, datetime
 from pathlib import Path
 
@@ -104,6 +118,112 @@ def reason(s):
     return s
 
 
+RETRACTED = "retracted"
+LATE_MORNING_FROM, EARLY_EVENING_BEFORE = 15, 12
+
+
+def rid(r):
+    """This row's identity: first 12 hex of the sha256 of its canonical JSON (as health_note.py)."""
+    return hashlib.sha256(json.dumps(r, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode()).hexdigest()[:12]
+
+
+def log_rows():
+    """The log as parsed rows. An unparseable line is skipped, at err, never silently."""
+    if not LOG.exists():
+        return []
+    rows = []
+    for line in LOG.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError as e:
+            errlog.err(f"{WHO}: unparseable line in {LOG}, skipped", e)
+    return rows
+
+
+def resolve(ref, rows):
+    """Every row `ref` names: by rid, by an rid prefix, or by `ts`. Ambiguity is returned."""
+    if not isinstance(ref, str) or not ref.strip():
+        return []
+    ref = ref.strip()
+    return ([r for r in rows if rid(r).startswith(ref)]
+            or [r for r in rows if r.get("ts") == ref])
+
+
+def retracted_by(rows):
+    """{rid of a corrected row: rid of the row correcting it}. A `supersedes` that names no row,
+    or several, corrects NOTHING and says so at err: dropping the wrong rows is worse than
+    leaving two that disagree in plain sight."""
+    out = {}
+    for r in rows:
+        ref = r.get("supersedes")
+        if ref is None:
+            continue
+        hit = [t for t in resolve(ref, rows) if rid(t) != rid(r)]
+        if len(hit) != 1:
+            errlog.err("%s: supersedes %r names %d rows, so nothing was corrected"
+                       % (WHO, ref, len(hit)), ValueError(json.dumps(r, ensure_ascii=False)[:200]))
+            continue
+        out[rid(hit[0])] = rid(r)
+    return out
+
+
+def show(live):
+    """Print the log as JSONL, every row carrying its `rid`.
+
+    --show labels: a corrected row carries `superseded_by`, and nothing is dropped.
+    --live drops: corrected rows and the tombstones --retract wrote are left out, so what
+    remains is one row per real weigh-in. Rows with `exclude`/`reference` are still there:
+    whether to count those is the reader's call, per README.
+    """
+    rows = log_rows()
+    gone = retracted_by(rows)
+    for r in rows:
+        out = dict(r, rid=rid(r))
+        if out["rid"] in gone:
+            if live:
+                continue
+            out["superseded_by"] = gone[out["rid"]]
+        if live and r.get("exclude") == RETRACTED:
+            continue
+        print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def one_row(ap, flag, ref):
+    """The single live row `ref` names, or a refusal that lists what it could have meant."""
+    rows = log_rows()
+    hit = resolve(ref, rows)
+    if not hit:
+        ap.error("%s %s names no row in %s (see --show for ids)" % (flag, ref, LOG))
+    if len(hit) > 1:
+        ap.error("%s %s names %d rows; give one of these ids instead:\n%s"
+                 % (flag, ref, len(hit), "\n".join(
+                     "  %s  %s %s %s kg" % (rid(r), r.get("date"), r.get("time"), r.get("kg"))
+                     for r in hit)))
+    gone = retracted_by(rows)
+    if rid(hit[0]) in gone:
+        ap.error("%s %s: that row is already corrected by %s" % (flag, ref, gone[rid(hit[0])]))
+    return hit[0]
+
+
+def append(rec):
+    line = json.dumps(rec, ensure_ascii=False) + "\n"
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as f:
+            f.write(line)
+    except OSError as e:
+        errlog.die(f"weight_note: could not append to {LOG}; the reading was NOT logged", e)
+    print(line, end="")
+    sup = rec.get("supersedes")
+    print("id %s  %s" % (rid(rec), "(corrects %s)" % sup if sup
+                         else "- pass to --supersedes or --retract to correct"), file=sys.stderr)
+    return 0
+
+
 def known_agents():
     """This estate's agent ids: the agents/ directories, plus the moprox-dev@ instance ids.
 
@@ -152,8 +272,8 @@ def check_agent(ap, agent):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--kg", type=kg, required=True)
-    ap.add_argument("--time", required=True, choices=["morning", "evening", "unknown"],
+    ap.add_argument("--kg", type=kg)
+    ap.add_argument("--time", choices=["morning", "evening", "unknown"],
                     help="which weigh-in this is; never inferred from the clock. "
                          "'unknown' writes null")
     ap.add_argument("--scale", choices=["salter", "tanita"], default="salter",
@@ -173,13 +293,53 @@ def main():
                     help="which agent wrote this, by its estate AGENT_ID and not by its persona "
                          "name; checked against the agent directories in private-data and the "
                          "moprox-dev@ instances")
+    ap.add_argument("--supersedes", metavar="ROW",
+                    help="this reading REPLACES the row ROW (its rid, an rid prefix, or its ts): "
+                         "use it to fix a wrong kg, --time or --date")
+    ap.add_argument("--retract", metavar="ROW",
+                    help="ROW should not exist; takes no --kg/--time. Say why in --note")
+    ap.add_argument("--reported-late", action="store_true",
+                    help="the operator CONFIRMED this --time although the clock disagrees "
+                         "(a morning reading he only sent in the afternoon)")
+    ap.add_argument("--show", action="store_true",
+                    help="print every row with its rid; corrected rows carry superseded_by")
+    ap.add_argument("--live", action="store_true",
+                    help="print the log with corrected and retracted rows dropped: read this")
     a = ap.parse_args()
+    if a.show or a.live:
+        return show(a.live)
     check_agent(ap, a.agent)
+    now = datetime.now().astimezone()
+
+    if a.retract is not None:
+        if a.kg is not None or a.time or a.supersedes:
+            ap.error("--retract takes no --kg/--time/--supersedes; to replace a row with a "
+                     "corrected reading use --supersedes")
+        if not a.note.strip():
+            ap.error("--retract needs --note saying why the row is wrong")
+        t = one_row(ap, "--retract", a.retract)
+        # A copy of the target marked exclude, so a reader that only knows "drop exclude rows"
+        # does not count the tombstone as a second weigh-in.
+        rec = dict(t, ts=now.isoformat(timespec="seconds"), agent=a.agent,
+                   exclude=RETRACTED, supersedes=rid(t), note=a.note)
+        return append(rec)
+
+    if a.kg is None or a.time is None:
+        ap.error("--kg and --time are required (or --retract ROW, --show, --live)")
+    sup = rid(one_row(ap, "--supersedes", a.supersedes)) if a.supersedes is not None else None
+    hour = int(os.environ.get("WEIGHT_NOTE_HOUR", now.hour))      # the env is for the tests
+    if not a.date and not a.reported_late and (
+            (a.time == "morning" and hour >= LATE_MORNING_FROM)
+            or (a.time == "evening" and hour < EARLY_EVENING_BEFORE)):
+        ap.error("--time %s for today, but it is %02d:xx here. Nothing was logged. Do not guess: "
+                 "ASK the operator which weigh-in this is. If it really is a %s reading he is "
+                 "only reporting now, repeat with --reported-late; if it was taken on another "
+                 "day, give --date." % (a.time, hour, a.time))
     if a.model and a.scale != "tanita":
         ap.error("--model names a Tanita and needs --scale tanita; "
                  "the Salter's model is not on record")
 
-    rec = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+    rec = {"ts": now.isoformat(timespec="seconds"),
            "date": a.date or date.today().isoformat(),
            "time": None if a.time == "unknown" else a.time,
            "kg": a.kg, "approx": a.approx, "source": "operator", "agent": a.agent,
@@ -189,17 +349,10 @@ def main():
         rec["reference"] = True
     if a.exclude:
         rec["exclude"] = a.exclude
+    if sup:
+        rec["supersedes"] = sup
     rec["note"] = a.note
-
-    line = json.dumps(rec, ensure_ascii=False) + "\n"
-    try:
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as f:
-            f.write(line)
-    except OSError as e:
-        errlog.die(f"weight_note: could not append to {LOG}; the reading was NOT logged", e)
-    print(line, end="")
-    return 0
+    return append(rec)
 
 
 if __name__ == "__main__":
