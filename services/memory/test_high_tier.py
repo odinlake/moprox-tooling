@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reconcile.py step 6: the high tier is indexed whole, and a high fact left out is named at err.
+"""reconcile.py step 6: the high tier is indexed whole and alone; a high fact left out is named at err.
 
     python3 services/memory/test_high_tier.py
 
@@ -8,7 +8,12 @@ an already-indexed high fact outranked every newer one, so 13 of 44 high facts c
 (i-20261206-161252). What must hold now, driving the shipped file as a child over a temp store:
 a planted high fact is admitted while the state file lists other high facts as hot; an overflowing
 high tier loses its longest row, not a short one, and says which at err, on dry runs too; the
-result does not depend on the state file; and below high, an incumbent still beats a newer fact.
+result does not depend on the state file.
+
+Below high nothing is indexed (i-20261206-211411). normal/low used to fill the bytes high left,
+ranked with the same incumbency bonus: 8 slots for ~550 facts, frozen, and closed without a word as
+high grew. So: a normal fact is not indexed whether or not a state file names it, however large the
+budget, and not into the bytes an overflowing high tier leaves over; no state file is written.
 """
 import json
 import os
@@ -108,21 +113,43 @@ T = {"tie-a": ("high", 50, "2026-01-01"), "tie-b": ("high", 50, "2026-12-01")}
 r, rows, errs = run(store(T, hot=["tie-b"]), budget=200)
 case("tie: first by name kept, and the other named", (rows, "1 high dropped: tie-b" in r.stdout), (["tie-a"], True))
 
-# --- below high, hysteresis is unchanged: an incumbent normal beats a newer normal, and the
-#     control shows the state file is what decides it. A dropped normal is not an err.
+# --- below high nothing is indexed: neither an incumbent named in a state file nor a newer fact,
+#     and the state file changes nothing. An unindexed normal fact is not an err.
 N = {"norm-old": ("normal", 50, "2026-01-01"), "norm-new": ("normal", 50, "2026-12-01"),
-     "top": ("high", 10, "2026-06-01")}
+     "low-one": ("low", 0, "2026-12-01"), "top": ("high", 10, "2026-06-01")}
 r, rows, errs = run(store(N, hot=["norm-old", "top"]), budget=250)
-case("normal: incumbent beats the newer non-incumbent", rows, ["norm-old", "top"])
-case("normal: a dropped normal fact is not reported as high or at err",
+case("normal: neither the state-file incumbent nor the newer fact is indexed", rows, ["top"])
+case("normal: an unindexed normal fact is not reported as high or at err",
      (", 0 high dropped" in r.stdout, errs), (True, []))
+case("normal: summary counts high only as hot, the rest as cold",
+     "4 facts, 1 hot (90/250 B), 3 cold," in r.stdout, True)
 _, rows, _ = run(store(N), budget=250)
-case("normal control: with no state file the newer one wins", rows, ["norm-new", "top"])
+case("normal: no state file, same index", rows, ["top"])
 
-# --- high goes in before normal even when the normal fact is the incumbent
-H = {"norm-inc": ("normal", 50, "2026-12-01"), "new-high": ("high", 50, "2026-01-01")}
-_, rows, errs = run(store(H, hot=["norm-inc"]), budget=150)
-case("a high fact displaces an incumbent normal one", (rows, errs), (["new-high"], []))
+# --- room is not the reason: with the budget far above the high tier, still high only
+d = store(N, hot=["norm-old", "low-one"])
+r, rows, errs = run(d, budget=100000)
+case("huge budget: normal/low rows still not indexed", (rows, errs), (["top"], []))
+foot = [l for l in (d / "MEMORY.md").read_text().splitlines() if l.startswith("## ") and "more" in l]
+case("footer: one line, counts the unindexed facts, does not send the reader to the archive",
+     (len(foot), "(3 more facts at normal/low salience" in (foot or [""])[0], "archive" in (foot or [""])[0]),
+     (1, True, False))
+
+# --- high overflows and the bytes left over would fit a small normal fact: it is not admitted
+O = {"h-short": ("high", 20, "2026-01-01"), "h-long": ("high", 200, "2026-01-01"),
+     "n-tiny": ("normal", 0, "2026-12-01")}
+r, rows, errs = run(store(O, hot=["n-tiny"]), budget=200)     # h-short 100 B, 100 B left, n-tiny 80 B
+case("overflow: leftover bytes are not spent on a normal row",
+     (rows, "1 high dropped: h-long" in r.stdout, len(errs)), (["h-short"], True, 1))
+
+# --- no state file is written, and one that is already there is neither read nor rewritten
+d = store(N)
+run(d)
+case("a run writes no .reconcile-state.json", (d / ".reconcile-state.json").exists(), False)
+d = store(N, hot=["norm-old"])
+before = (d / ".reconcile-state.json").read_bytes()
+run(d)
+case("a stale state file is left as it was", (d / ".reconcile-state.json").read_bytes(), before)
 
 print(f"{sum(results)}/{len(results)} ok")
 sys.exit(0 if all(results) else 1)

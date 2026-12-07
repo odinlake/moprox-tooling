@@ -18,18 +18,19 @@ external service, no per-write LLM pass).
   the script can't: merge flagged conflicts, roll up related facts, demote stale, write `DIGEST.md`.
 
 ## The four design choices worth knowing (from the 2026 best-practice review)
-1. **Bound the HOT set, not total memory.** `MEMORY.md` is capped (`MEMORY_BUDGET`, 16000 B); overflow
-   is evicted to a "Cold" pointer (the fact file stays, searchable). Total memory grows freely.
-   **The `high` tier is indexed whole**: `high` means "every agent sees this at session start", so
-   its rows go in first, cheapest row first (name as tie-break), with no incumbency and no recency
-   inside the tier. The budget is a ceiling above the tier, not a ranking among its facts. If the
-   tier ever exceeds it, the most expensive rows are left out, the summary line names them
+1. **Bound the HOT set, not total memory.** `MEMORY.md` is the index of the `high` tier and nothing
+   else, capped at `MEMORY_BUDGET` (16000 B). `high` means "every agent sees this at session start",
+   so the tier is indexed whole, cheapest row first (name as tie-break), with no incumbency and no
+   recency. The budget is a ceiling above the tier, not a ranking among its facts. If the tier ever
+   exceeds it, the most expensive rows are left out, the summary line names them
    (`N high dropped: a, b`) and every run logs one **err** naming them until someone curates:
    demote a fact out of `high` or shorten a description. Do not just raise `MEMORY_BUDGET`.
-2. **Stable hot set, not just small.** The index is ordered alpha within scope. The high rows are
-   stable by construction (membership depends only on the facts themselves). Below `high`,
-   membership uses **hysteresis** (already-hot `normal`/`low` facts get a keep-bonus, then recency)
-   for whatever room is left — so it changes only on real change, protecting prompt-caching and
+   `normal` and `low` facts are never indexed, whatever room is left: one footer line counts them,
+   the files stay in the directory (grep by name or topic) and new ones reach agents through
+   `CHANGES.md`. Total memory grows freely. To put a fact in front of every session, set it `high`.
+2. **Stable hot set, not just small.** The index is ordered alpha within scope, and membership
+   depends only on the facts' own `salience:` and description length, never on a previous run or a
+   file's mtime, so it changes only when someone curates. That protects prompt-caching and
    attention. We optimise for *quiet diffs*, not just size.
 3. **Provenance never collapses.** `agents:` lists only grow; merges keep every origin. The index
    shows who learned each fact (`①②③`).
@@ -40,7 +41,7 @@ external service, no per-write LLM pass).
 ## Files (in the memory dir, not this repo)
 `*.md` facts · `MEMORY.md` (built index) · `journals/<id>.jsonl` (append-only, per agent) ·
 `CHANGES.md` (active-read feed) · `CONFLICTS.md` (steward queue) · `DIGEST.md` (periodic summary) ·
-`archive/` (superseded/expired/evicted, kept) · `.reconcile-state.json` (hysteresis state, normal/low only).
+`archive/` (superseded/expired, kept).
 
 ## Scope & semantic recall
 Facts are scoped `global` or `project:<name>`; the single shared index sections by scope so every

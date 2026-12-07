@@ -20,7 +20,7 @@ steward can keep the shared memory clean, provenance-tagged, and bounded.
    stays greppable. A journal line is what lets **you** resume and the **other sessions** see your work —
    skip it and your fact lands on the blackboard un-attributed (blank `agents:`), invisible in `CHANGES.md`.
 
-Do **not** hand-edit `MEMORY.md`, `CHANGES.md`, `CONFLICTS.md`, or `.reconcile-state.json` — the reconciler
+Do **not** hand-edit `MEMORY.md`, `CHANGES.md` or `CONFLICTS.md` — the reconciler
 owns those. Just drop fact files + journal lines; the index is rebuilt from them (which also recovers
 from any concurrent-write race).
 

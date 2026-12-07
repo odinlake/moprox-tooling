@@ -8,12 +8,14 @@ itself — and does the housekeeping the agents shouldn't fight over:
 
   * provenance-preserving merge  — `agents:` lists only ever GROW (never lose who learned a fact)
   * supersession + TTL           — superseded / expired facts move to archive/ (kept, not deleted)
-  * stable, budgeted hot index   — MEMORY.md is capped in size, ordered stably (alpha within scope).
-                                   The `high` tier is indexed WHOLE, cheapest row first; if it does
-                                   not fit the budget, the facts left out are named at err. Below
-                                   it, hysteresis keeps membership changing only on real change —
-                                   this protects prompt-caching + attention (the "keep the hot set
-                                   small AND stable" lesson)
+  * stable, budgeted hot index   — MEMORY.md indexes the `high` tier and nothing else, ordered
+                                   stably (alpha within scope) and capped in size. The tier is
+                                   indexed WHOLE, cheapest row first; if it does not fit the
+                                   budget, the facts left out are named at err. normal/low facts
+                                   are never indexed (one footer line counts them), so membership
+                                   depends on the curated `salience:` field alone — this protects
+                                   prompt-caching + attention (the "keep the hot set small AND
+                                   stable" lesson)
   * conflict detection           — same slug touched by >=2 agents within a window, divergently,
                                    gets flagged to CONFLICTS.md for the steward (never auto-deleted)
   * CHANGES.md                   — a compact recent-activity feed the agents read at task start
@@ -173,23 +175,22 @@ def main():
                 open(os.path.join(MEMORY_DIR, fct["file"]), "w", encoding="utf-8").write(new)
 
     # 6) build the stable, budgeted, scoped index
-    state_path = os.path.join(MEMORY_DIR, ".reconcile-state.json")
-    prev_hot = set(json.load(open(state_path)).get("hot", [])) if os.path.exists(state_path) else set()
-
     def line_cost(f): return 80 + len(f["desc"])
     def is_high(f): return TIER.get(f["salience"], 2) == TIER["high"]
-    def priority(f):  # higher = keep. salience, then hysteresis bonus for already-hot, then recency
-        return (TIER.get(f["salience"], 2), 1 if f["name"] in prev_hot else 0, f["last_used"])
     # `high` means "every agent sees this at session start", so the tier is admitted whole and
     # neither incumbency nor recency ranks inside it: "was here first" froze the index for 55 days
     # (2026-10-12 to 12-06, i-20261206-161252), and last_used is the file's mtime in this checkout,
     # not use. Cheapest row first, name as the tie-break: if the tier ever overflows the budget the
     # fewest facts are lost, they are the most expensive rows, and the outcome depends on neither
-    # the state file nor mtimes. normal/low fill what is left with hysteresis, as before.
+    # a state file nor mtimes.
+    # normal/low are NOT indexed, not even into bytes an overflowing high tier leaves over. Until
+    # 2026-12-07 they filled what was left, ranked (tier, was-indexed-last-run, last_used): 8 rows
+    # for ~550 facts, held by whichever run first found room, and squeezed out without a word as
+    # high grew (i-20261206-211411). They reach agents through CHANGES.md and grep; a fact every
+    # session should see is set `salience: high`.
     high = sorted((f for f in facts.values() if is_high(f)), key=lambda f: (line_cost(f), f["name"]))
-    rest = sorted((f for f in facts.values() if not is_high(f)), key=priority, reverse=True)
     hot, used = [], 0
-    for f in high + rest:
+    for f in high:
         if used + line_cost(f) <= BUDGET_BYTES:
             hot.append(f["name"]); used += line_cost(f)
     hotset = set(hot)
@@ -211,7 +212,8 @@ def main():
             out.append(f"- [{f['name']}]({f['file']}) — {f['desc']} {glyphs(f)}".rstrip())
         out.append("")
     if cold:
-        out.append(f"## Cold ({len(cold)} more — search the archive / recall by name)")
+        out.append(f"## Not indexed ({len(cold)} more facts at normal/low salience: grep this directory "
+                   f"by name or topic; CHANGES.md lists the newest)")
         out.append("")
     idx = "\n".join(out).rstrip() + "\n"
 
@@ -229,7 +231,6 @@ def main():
                    + ". Demote one out of high or shorten a description; do not just raise MEMORY_BUDGET")
     if not DRY:
         open(os.path.join(MEMORY_DIR, "MEMORY.md"), "w", encoding="utf-8").write(idx)
-        json.dump({"hot": sorted(hotset), "ts": today().isoformat()}, open(state_path, "w"))
         # CHANGES.md — recent activity for the agents' task-start "active read"
         recent = sorted(journ, key=lambda e: e.get("ts", ""), reverse=True)[:30]
         ch = ["# Recent memory changes (newest first)", ""]

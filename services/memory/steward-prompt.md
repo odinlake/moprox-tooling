@@ -30,5 +30,5 @@ valuable things and stops cleanly is a SUCCESS, and one that dies partway throug
 everything leaves the digest stale and the unit failed. If you run short, do the digest anyway — it
 is the part a human reads — and name what you left undone so the next pass starts there.
 
-Make only the edits above. Do not touch MEMORY.md / CHANGES.md / .reconcile-state.json (the reconciler
+Make only the edits above. Do not touch MEMORY.md / CHANGES.md (the reconciler
 rebuilds them). When done, stop — output a one-line summary of what you changed.

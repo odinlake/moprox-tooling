@@ -141,7 +141,7 @@ case "$ID" in
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
     # lowercase agent ids keep "moprox"/"one"; a rename forks the thread on the next start (below).
     RC_NAME="MX dev ${ID^^}"
-    PROMPT="You are MX dev $ID (AGENT_ID=$ID), one of three Claude Code dev sessions that SHARE one memory dir at /home/mikael/projects/moprox-memory. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what the other two learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [$ID], and append one line to journals/$ID.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md, CONFLICTS.md or .reconcile-state.json — a 10-min reconciler rebuilds those from the fact files + journals."
+    PROMPT="You are MX dev $ID (AGENT_ID=$ID), one of three Claude Code dev sessions that SHARE one memory dir at /home/mikael/projects/moprox-memory. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what the other two learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [$ID], and append one line to journals/$ID.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals."
     ;;
   coach)
     RC_NAME="MX COACH"
