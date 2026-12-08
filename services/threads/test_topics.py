@@ -29,7 +29,7 @@ def test_days_of_keeps_only_human_turns(tmp_path):
 
 def test_parse_takes_the_array_and_refuses_prose():
     got = t.parse('```json\n[{"topic": "Dentist  policy — kept it", "kw": "Dentist Wimbledon"}]\n```')
-    assert got == [("Dentist policy , kept it", "dentist wimbledon")]
+    assert got == [("Dentist policy, kept it", "dentist wimbledon")]
     assert t.parse("[]") == []
     try:
         t.parse("I could not find any topics.")

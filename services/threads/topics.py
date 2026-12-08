@@ -141,7 +141,7 @@ def parse(reply):
         raise ValueError("no JSON array in reply: %r" % reply[:200])
     out = []
     for item in json.loads(m.group(0)):
-        topic = " ".join(str(item["topic"]).split()).replace("—", ", ")[:240]
+        topic = " ".join(re.sub(r"\s*—\s*", ", ", str(item["topic"])).split())[:240]
         if topic:
             out.append((topic, " ".join(str(item.get("kw", "")).lower().split())[:160]))
     return out
