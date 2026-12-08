@@ -11,8 +11,12 @@ WHY THIS EXISTS
   There is no flag to set it. Do not type the clock into --note.
 
 RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
-  - --time is required and is never guessed from the clock: say morning or evening as the
-    operator means it, or `unknown` (written as null).
+  - --time: GO BY THE CLOCK unless the operator said which weigh-in it was (his standing rule,
+    2026-12-08). Leave --time out and a reading logged for today is labelled from the local hour:
+    before CLOCK_EVENING_FROM (12:00) `morning`, from it `evening`, and the row carries
+    "time_from_clock": true. If he says otherwise, pass --time; if it later turns out wrong, AMEND
+    it with --supersedes ROW --time <right one>. A past --date has no clock to go by: pass --time,
+    or `unknown` (written as null) if he did not say.
   - Which scale is primary, and what "reference" means, is ONE rule: is_reference() below. The
     HD-395 (`scale: tanita, model: HD-395`) is the PRIMARY series from PRIMARY_SWITCH, 2026-11-26
     21:37 UTC, when the operator retired the Salter (its memory hold, reproduced); the Salter was
@@ -70,6 +74,7 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
     among past-dated rows, compare `date` with the day of `ts`; do not read the field's absence
     there as "on time".
 
+  weight_note.py --kg 73.3                      # today; morning/evening from the clock
   weight_note.py --kg 73.4 --time morning
   weight_note.py --kg 73.8 --time morning --model BC-730 --note "same weigh-in, on the old Tanita"
   weight_note.py --kg 72.4 --time morning --exclude illness --note "fever 38 C since yesterday"
@@ -203,6 +208,8 @@ def reason(s):
 
 RETRACTED = "retracted"
 LATE_MORNING_FROM, EARLY_EVENING_BEFORE = 15, 12
+# With no --time, a reading logged today is `morning` before this hour and `evening` from it.
+CLOCK_EVENING_FROM = 12
 
 
 def rid(r):
@@ -365,8 +372,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kg", type=kg)
     ap.add_argument("--time", choices=["morning", "evening", "unknown"],
-                    help="which weigh-in this is; never inferred from the clock. "
-                         "'unknown' writes null")
+                    help="which weigh-in this is. DEFAULT: go by the clock for a reading logged "
+                         "today (before 12:00 morning, from 12:00 evening; the row gets "
+                         "time_from_clock: true). Pass it only when the operator said otherwise; "
+                         "amend a wrong one with --supersedes ROW --time X. Required with a past "
+                         "--date. 'unknown' writes null")
     # The docstring body never reaches --help (description= takes its FIRST LINE only), and
     # --help is what README.md points a caller at, so the rule has to be said here too.
     ap.add_argument("--scale", choices=["salter", "tanita"],
@@ -433,8 +443,8 @@ def main():
             rec["reference"] = True
         return append(rec)
 
-    if a.kg is None or a.time is None:
-        ap.error("--kg and --time are required (or --retract ROW, --show, --live)")
+    if a.kg is None:
+        ap.error("--kg is required (or --retract ROW, --show, --live)")
     rows = log_rows()
     target = one_row(ap, "--supersedes", a.supersedes, rows) if a.supersedes is not None else None
     sup = rid(target) if target is not None else None
@@ -443,6 +453,12 @@ def main():
     # straight past this (i-20261208-080948).
     today = date.today().isoformat()
     day = a.date or today
+    from_clock = a.time is None
+    if from_clock:
+        if day != today:
+            ap.error("--time is required with a past or future --date: the clock only knows "
+                     "today. Use --time unknown if the operator did not say")
+        a.time = "morning" if hour < CLOCK_EVENING_FROM else "evening"
     contradicted = day == today and (
         (a.time == "morning" and hour >= LATE_MORNING_FROM)
         or (a.time == "evening" and hour < EARLY_EVENING_BEFORE))
@@ -459,6 +475,8 @@ def main():
     rec = {"ts": now.isoformat(timespec="seconds"),
            "date": day,
            "time": None if a.time == "unknown" else a.time}
+    if from_clock:
+        rec["time_from_clock"] = True
     # Same-day: only reachable with --reported-late, the operator confirmed it against the clock.
     # Past-dated: no guard ran, the row is late by construction, and an explicit --reported-late
     # used to be dropped without a word; it is written so the confirmation is readable

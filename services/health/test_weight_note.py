@@ -5,6 +5,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parent / "weight_note.py"
+sys.path.insert(0, str(CLI.parent))
+
+
+def rid_of(row):
+    import weight_note
+    return weight_note.rid(row)
 
 
 class T(unittest.TestCase):
@@ -173,6 +179,26 @@ class T(unittest.TestCase):
                                           "--reported-late", hour=hour).returncode, 0)
             self.assertIs(self.rows()[-1]["reported_late"], True, (time, hour))
             self.assertEqual(list(self.rows()[-1])[:4], ["ts", "date", "time", "reported_late"])
+
+    def test_no_time_goes_by_the_clock(self):
+        """Operator's rule 2026-12-08: unless he says otherwise, go by the clock."""
+        for kg, hour, want in (("73.1", "6", "morning"), ("73.2", "11", "morning"),
+                               ("73.3", "12", "evening"), ("73.4", "21", "evening")):
+            p = self.run_cli("--kg", kg, hour=hour)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            r = self.rows()[-1]
+            self.assertEqual((r["time"], r["time_from_clock"]), (want, True), hour)
+        # his word wins, and an explicit --time is not marked as from the clock
+        self.run_cli("--kg", "73.3", "--time", "evening", hour="21")
+        self.assertNotIn("time_from_clock", self.rows()[-1])
+        # amend a clock guess
+        first = self.rows()[0]                          # labelled morning by the clock at 06
+        p = self.run_cli("--kg", "73.3", "--time", "evening", "--supersedes", rid_of(first), hour="21")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # a past date has no clock to go by
+        p = self.run_cli("--kg", "73.3", "--date", "2026-12-01", hour="21")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--time is required with a past", p.stderr)
 
     def test_future_date_is_refused_at_any_hour(self):
         """A future --date is not today, so it used to pass the clock guard unmarked."""
@@ -366,7 +392,7 @@ class T(unittest.TestCase):
         self.assertEqual([r["agent"] for r in self.rows()], ["one", "two", "three"])
 
     def test_refusals_write_nothing(self):
-        for args in (["--kg", "73.4"],                                        # no --time
+        for args in (["--kg", "73.4", "--date", "2026-12-01"],                # past date, no --time
                      ["--kg", "73.4", "--time", "noon"],
                      ["--kg", "73.4", "--time", "morning", "--date", "25 Nov"],
                      ["--kg", "734", "--time", "morning"],
