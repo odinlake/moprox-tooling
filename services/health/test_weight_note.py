@@ -117,6 +117,12 @@ class T(unittest.TestCase):
         # the flag on a reading the clock agrees with records nothing
         self.run_cli("--kg", "72.9", "--time", "evening", "--reported-late", hour="21")
         self.assertNotIn("reported_late", self.rows()[3])
+        # on a past-dated row an explicit confirmation is written, not dropped (i-20261208-101102)
+        for time, hour in (("morning", "21"), ("evening", "6"), ("evening", "21")):
+            self.assertEqual(self.run_cli("--kg", "72.9", "--time", time, "--date", "2026-12-01",
+                                          "--reported-late", hour=hour).returncode, 0)
+            self.assertIs(self.rows()[-1]["reported_late"], True, (time, hour))
+            self.assertEqual(list(self.rows()[-1])[:4], ["ts", "date", "time", "reported_late"])
 
     def test_future_date_is_refused_at_any_hour(self):
         """A future --date is not today, so it used to pass the clock guard unmarked."""

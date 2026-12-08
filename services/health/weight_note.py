@@ -40,6 +40,11 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
     --date is refused outright, at any hour (i-20261208-090633). A row that
     got past the refusal with --reported-late carries "reported_late": true, so the confirmation
     is readable in --live/--show (i-20261208-080948).
+  - "reported_late" marks a CONFIRMATION, not lateness. A past-dated row is a late report by
+    construction and never meets the guard: it carries the field only if --reported-late was
+    passed with it, and rows written before i-20261208-101102 never do. To find late reports
+    among past-dated rows, compare `date` with the day of `ts`; do not read the field's absence
+    there as "on time".
 
   weight_note.py --kg 73.4 --time morning
   weight_note.py --kg 75.4 --time evening --scale tanita --note "same weigh-in as the Salter 75.0"
@@ -310,7 +315,9 @@ def main():
                     help="ROW should not exist; takes no --kg/--time. Say why in --note")
     ap.add_argument("--reported-late", action="store_true",
                     help="the operator CONFIRMED this --time although the clock disagrees "
-                         "(a morning reading he only sent in the afternoon)")
+                         "(a morning reading he only sent in the afternoon); also written on a "
+                         "past --date row when passed, never on a same-day row the clock agrees "
+                         "with")
     ap.add_argument("--show", action="store_true",
                     help="print every row with its rid; corrected rows carry superseded_by")
     ap.add_argument("--live", action="store_true",
@@ -358,7 +365,11 @@ def main():
     rec = {"ts": now.isoformat(timespec="seconds"),
            "date": day,
            "time": None if a.time == "unknown" else a.time}
-    if contradicted:        # only reachable with --reported-late: the operator confirmed it
+    # Same-day: only reachable with --reported-late, the operator confirmed it against the clock.
+    # Past-dated: no guard ran, the row is late by construction, and an explicit --reported-late
+    # used to be dropped without a word; it is written so the confirmation is readable
+    # (i-20261208-101102). Same-day with a clock that agrees: the flag still records nothing.
+    if contradicted or (a.reported_late and day != today):
         rec["reported_late"] = True
     rec.update({"kg": a.kg, "approx": a.approx, "source": "operator", "agent": a.agent,
                 "scale": a.scale})
