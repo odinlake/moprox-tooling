@@ -26,6 +26,26 @@ Prints `title · date · project · #hits · path`; then `Read` the path for the
 this via Bash when you ask "didn't we discuss X?". Keyword (ripgrep) for now — fast, no dependencies;
 for semantic recall the `email-search` engine (Tantivy + MiniLM) can later index this same dir.
 
+## Topics: "did we discuss this?" before you know the words
+```bash
+topics                      # the caller's topics from the last 14 days, one line each
+topics sewer indemnity      # topics matching all the words, any age
+topics --days 60            # a longer window
+```
+`topics.py --build` (nightly, `topics-build.timer`, 03:40) reads each finished day of the operator's
+conversations with the interactive agents (dev trio, Axis, coach, bard; headless runs are skipped)
+and has Haiku write one line per topic into `~/.local/share/moprox/threads/topics.jsonl`, local-only
+like the archive. Rows carry a scope: coach and bard callers see their own, dev callers see all.
+
+**Lookup, never preload.** The list is not loaded into any session's start context, on purpose:
+always-injected chat history side-tracks an agent into raising old topics unprompted (the standing
+complaint about ChatGPT's memory), and the operator wants agents on topic (decided 2026-12-08). An
+agent runs `topics` when the operator refers to something from before, then `thread-search` or the
+archived thread for the detail. The estate rule is in `~/.claude/CLAUDE.md`.
+
+Install: `services/threads/install-topics.sh`. The build ends with a query canary, so a broken
+`topics` command fails the unit at err level.
+
 ## Install (on claude-dev, as root)
 ```bash
 cp services/threads/systemd/thread-archive.{service,timer} /etc/systemd/system/

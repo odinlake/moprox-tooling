@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# List what the operator discussed with the interactive agents (built nightly by topics.py --build).
+# Resolves topics.py next to itself, so the installed link runs the production tree (/opt).
+exec /usr/bin/python3 "$(dirname "$(readlink -f "$0")")/topics.py" "$@"

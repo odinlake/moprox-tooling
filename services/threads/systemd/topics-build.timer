@@ -1,0 +1,11 @@
+# 03:40 UK time: after midnight, so "yesterday" is a finished day, and clear of the 03:00 jobs.
+# Persistent: a missed night is caught up at boot (the build is idempotent per session and day).
+[Unit]
+Description=topics: nightly build of the conversation topic list
+
+[Timer]
+OnCalendar=*-*-* 03:40:00 Europe/London
+Persistent=true
+
+[Install]
+WantedBy=timers.target
