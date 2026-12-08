@@ -211,7 +211,22 @@ def apply(led, batch, items, now):
         if k not in given:
             errlog.warn("incident-triage: agent returned an unknown key %r, ignored" % k)
             continue
-        disp = it.get("disposition") if it.get("disposition") in DISPOSITIONS else "known"
+        disp = it.get("disposition")
+        if disp not in DISPOSITIONS:
+            # Substituting a plausible verdict for one the agent did not give is the hard rule's
+            # second clause, and `known` is the worst available substitution: it reads as "the
+            # cause is understood", it sets the category's disposition for incident_digest's
+            # weekly roundup, and it comes back as `your_previous_verdict` on every re-look --
+            # indistinguishable from a verdict the agent actually returned. The live queue shows
+            # this agent does use words outside the set: claude-dev/lane-notifications carries
+            # ack_verdict `monitoring`. err and not the unknown-key branch's warn-and-`continue`
+            # above: that branch DISCARDS the item, which is safe for a key already in the ledger,
+            # while discarding a never-triaged one leaves it untriaged, so the next hourly run
+            # hands it to a fresh `claude -p` -- the flood RECHECK_H exists to bound. So the
+            # substitution stays and stops being silent.
+            errlog.err("incident-triage: %s: disposition %r is not one of %s; recorded as `known`"
+                       % (k, disp, sorted(DISPOSITIONS)))
+            disp = "known"
         cat = (it.get("category") or "uncategorised").strip()[:80]
         answered.add(k)
         led["keys"][k] = {"category": cat, "disposition": disp, "at": now,
