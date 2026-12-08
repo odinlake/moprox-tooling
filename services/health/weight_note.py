@@ -387,9 +387,16 @@ def main():
             ap.error("--retract needs --note saying why the row is wrong")
         t = one_row(ap, "--retract", a.retract)
         # A copy of the target marked exclude, so a reader that only knows "drop exclude rows"
-        # does not count the tombstone as a second weigh-in.
+        # does not count the tombstone as a second weigh-in. `reference` is NOT copied with the
+        # rest: it is DERIVED, and this copy carries a new `ts`, so is_reference() has to decide
+        # it again -- exactly as the append path below does. Copying it writes a row whose stored
+        # flag the live rule denies, which is the class the one-rule change landed to stop
+        # writing: retracting any of the 23 legacy-flagged HD-395 rows made a 24th (i-20261208-130915).
         rec = dict(t, ts=now.isoformat(timespec="seconds"), agent=a.agent,
                    exclude=RETRACTED, supersedes=rid(t), note=a.note)
+        rec.pop("reference", None)
+        if is_reference(rec):
+            rec["reference"] = True
         return append(rec)
 
     if a.kg is None or a.time is None:
