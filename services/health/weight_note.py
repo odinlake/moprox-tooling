@@ -13,8 +13,16 @@ WHY THIS EXISTS
 RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
   - --time is required and is never guessed from the clock: say morning or evening as the
     operator means it, or `unknown` (written as null).
-  - Two scales. The Salter is the primary series and the default. A Tanita reading is
-    `--scale tanita` and is written with "reference": true, which readers exclude from means.
+  - Two scales, and the one this writer defaults to is retired. `--scale` still defaults to
+    `salter`, but the operator retired the Salter on 2026-11-26 21:37 (its memory hold,
+    reproduced) and the HD-395 has been the PRIMARY series since that instant; no further Salter
+    rows are expected. A Tanita reading is `--scale tanita` and is still written with
+    "reference": true, which is this writer's FIXED BEHAVIOUR and no longer its meaning: a reader
+    must NOT drop the HD-395's rows from means on that flag (private-data/health/README.md, "for
+    `model: "HD-395"` rows from that ts on, IGNORE `reference`"), or the series it reads ends on
+    the last Salter row. Moving the default, retiring `--scale salter`, and whether "reference"
+    should still be written for the HD-395 at all, are open decisions and not oversights:
+    i-20261208-130915.
   - Every Tanita row carries "model", written here without being asked: HD-395 (the current
     Tanita, TANITA_MODELS[0]) unless `--model BC-730` says the old one was used. Do not put the
     model in --note. The Salter's model is not on record: its rows have no "model", and --model
@@ -291,8 +299,12 @@ def main():
     ap.add_argument("--time", choices=["morning", "evening", "unknown"],
                     help="which weigh-in this is; never inferred from the clock. "
                          "'unknown' writes null")
+    # The docstring body never reaches --help (description= takes its FIRST LINE only), and
+    # --help is what README.md points a caller at, so the retirement has to be said here too.
     ap.add_argument("--scale", choices=["salter", "tanita"], default="salter",
-                    help="tanita rows are also written with reference: true")
+                    help="tanita rows are also written with reference: true. The default is NOT "
+                         "the live device: the Salter was retired 2026-11-26 and the HD-395 "
+                         "(--scale tanita) is the primary series (i-20261208-130915)")
     ap.add_argument("--model", choices=TANITA_MODELS,
                     help=f"which Tanita (with --scale tanita only); default {TANITA_MODELS[0]}, "
                          "the current one")
