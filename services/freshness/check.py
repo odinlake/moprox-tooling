@@ -22,7 +22,7 @@ happened and why the default is now the unit check rather than the operator's me
 import glob as globmod
 import json, os, re, socket, subprocess, sys, time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -812,6 +812,31 @@ def fold_implied(lanes, breached):
     return to_raise, folded
 
 
+def expected_stale(lane, today):
+    """A lane's declared pause: (state, until, why), state "active" | "ended" | None.
+
+    `"expected_stale": {"until": "YYYY-MM-DD", "why": "<one line naming the source>"}` on a lane
+    says the OPERATOR declared a gap (illness, a house move, a holiday), so its breach until that
+    date is true and already explained. "active" while today's UTC date <= until: main() prints the
+    breach and does not raise it. "ended" after: the breach is raised as always, with the pause
+    named in its detail so the next reader starts from the history. None when the key is absent
+    or malformed; a malformed one is an err from main() on every run, breach or not, and the lane
+    raises as normal — a typo must not become a pause with no end, nor a pause that silently
+    never took effect.
+    """
+    es = lane.get("expected_stale")
+    if es is None:
+        return None, None, None
+    until = es.get("until") if isinstance(es, dict) else None
+    why = es.get("why") if isinstance(es, dict) else None
+    if not (isinstance(until, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", until)):
+        raise ValueError(f"until {until!r} is not a YYYY-MM-DD date")
+    end = date.fromisoformat(until)                 # ValueError on 2027-02-30
+    if not (isinstance(why, str) and why.strip()):
+        raise ValueError(f"why {why!r} is empty")
+    return ("active" if today <= end else "ended"), until, why.strip()
+
+
 def main():
     live = may_raise(sys.argv[1:])
     skips = errlog.Skips("freshness: reading lane files")
@@ -822,8 +847,17 @@ def main():
         return 1
 
     lanes = cfg.get("lanes", [])
+    today = datetime.now(timezone.utc).date()
     breached = []                                   # (lane, detail), in file order
+    expected = 0                                    # breached, inside a declared pause: not raised
     for lane in lanes:
+        try:
+            pause, until, why = expected_stale(lane, today)
+        except Exception as exc:
+            pause = None
+            errlog.err(f"freshness: lane {lane.get('name')} has a malformed expected_stale "
+                       f"{lane.get('expected_stale')!r} — it is IGNORED and the lane raises as "
+                       f"normal", exc)
         fn = KINDS.get(lane.get("kind"))
         if fn is None:
             errlog.err(f"freshness: lane {lane.get('name')} has unknown kind "
@@ -835,7 +869,15 @@ def main():
         except Exception as exc:
             errlog.err(f"freshness: check for lane {lane.get('name')} raised", exc)
             continue
-        if detail:
+        if detail and pause == "active":
+            # Printed every run, so this unit's own log keeps the true state; left out of
+            # `breached`, so it is neither raised nor folded into another lane's incident, and no
+            # other lane is folded away under it.
+            print(f"EXPECTED {lane['name']}: {detail}  [not raised until {until}: {why}]")
+            expected += 1
+        elif detail:
+            if pause == "ended":
+                detail += f" [expected_stale ended {until}: {why}]"
             breached.append((lane, detail))
         else:
             print(f"ok     {lane['name']}")
@@ -862,7 +904,7 @@ def main():
     # a count across every lane's files and "ALL n records unusable" is not a claim this loop is in
     # a position to make. A lane with nothing left readable already breaches on its own, at err.
     skips.report()
-    print(f"{breaches} breach(es) across {len(lanes)} lane(s)")
+    print(f"{breaches} breach(es), {expected} expected and not raised, across {len(lanes)} lane(s)")
     return 0            # breaches are reported as incidents, not as a unit failure
 
 
