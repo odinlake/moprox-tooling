@@ -1,0 +1,16 @@
+# topics: nightly one-line-per-topic list of the operator's conversations with the interactive agents.
+# Source of truth: moprox-tooling/services/threads/topics.py. Oneshot, driven by topics-build.timer.
+# Summarises with `claude -p --model haiku` (Max subscription, no tools); ends with a query canary.
+[Unit]
+Description=topics: summarise yesterday's operator conversations into the topic list
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mikael
+WorkingDirectory=/home/mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/threads/topics.py --build
+TimeoutStartSec=2h
