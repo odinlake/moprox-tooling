@@ -22,12 +22,12 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
         no "reference".
       * `--model BC-730` (the old Tanita) and `--scale salter` (the retired scale; accepted, with
         a line on stderr) are written with "reference": true.
-      * --live and --show print "reference" from the rule, NOT from the file. The HD-395 rows
-        recorded between the switch and this change (ts 2026-11-26T21:37:37 .. 2026-12-07) carry
-        a legacy "reference": true in the raw file, from when every Tanita row got one; the views
-        do not show it. They were not rewritten: a row's rid is a hash of its content. So "drop
-        the reference and exclude rows" is right on --live output and wrong on the raw file
-        (i-20261208-130915).
+      * --live and --show print "reference" from the rule, NOT from the file. The 23 HD-395 rows
+        recorded between the switch and this change (ts 2026-11-26T21:37:37 .. 2026-12-08T06:26:14,
+        the last of them the log's newest row at the time) carry a legacy "reference": true in the
+        raw file, from when every Tanita row got one; the views do not show it. They were not
+        rewritten: a row's rid is a hash of its content. So "drop the reference and exclude rows"
+        is right on --live output and wrong on the raw file (i-20261208-130915).
   - Every Tanita row carries "model", written here without being asked: HD-395 (the current
     Tanita, TANITA_MODELS[0]) unless `--model BC-730` says the old one was used. Do not put the
     model in --note. The Salter's model is not on record: its rows have no "model", and --model
