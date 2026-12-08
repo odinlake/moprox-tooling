@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """weight_note.py: every row carries an offset-aware ts; refusals write nothing."""
 import json, os, subprocess, sys, tempfile, unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parent / "weight_note.py"
@@ -117,6 +117,21 @@ class T(unittest.TestCase):
         # the flag on a reading the clock agrees with records nothing
         self.run_cli("--kg", "72.9", "--time", "evening", "--reported-late", hour="21")
         self.assertNotIn("reported_late", self.rows()[3])
+
+    def test_future_date_is_refused_at_any_hour(self):
+        """A future --date is not today, so it used to pass the clock guard unmarked."""
+        tomorrow = (datetime.now().date() + timedelta(days=1)).isoformat()
+        for time, hour, day in (("morning", "21", tomorrow), ("evening", "6", tomorrow),
+                                ("morning", "7", tomorrow), ("evening", "21", tomorrow),
+                                ("morning", "7", "2030-01-01"), ("unknown", "7", tomorrow)):
+            p = self.run_cli("--kg", "72.9", "--time", time, "--date", day, hour=hour)
+            self.assertEqual(p.returncode, 2, (time, hour, day, p.stderr))
+            self.assertIn("is in the future", p.stderr)
+        # --reported-late confirms the time of day, not a date that has not happened
+        p = self.run_cli("--kg", "72.9", "--time", "morning", "--date", tomorrow,
+                         "--reported-late", hour="21")
+        self.assertEqual(p.returncode, 2)
+        self.assertFalse(self.log.exists())
 
     def test_supersedes_replaces_a_row(self):
         p = self.run_cli("--kg", "72.9", "--time", "morning")

@@ -36,7 +36,8 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
     15:00 or `evening` before noon. That is a question for the operator, not a guess; if he
     confirms, repeat with --reported-late. (2026-12-07: an evening 72.9 sent at 21:36 was logged
     as that morning's, and there was no way to take it back.) "Today" is the RESOLVED date:
-    `--date <today>` is refused exactly as no --date is; only a past --date is exempt. A row that
+    `--date <today>` is refused exactly as no --date is; only a past --date is exempt, and a future
+    --date is refused outright, at any hour (i-20261208-090633). A row that
     got past the refusal with --reported-late carries "reported_late": true, so the confirmation
     is readable in --live/--show (i-20261208-080948).
 
@@ -96,9 +97,15 @@ TANITA_MODELS = ("HD-395", "BC-730")
 
 def iso_date(s):
     try:
-        return date.fromisoformat(s).isoformat()
+        d = date.fromisoformat(s)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{s!r} is not a YYYY-MM-DD date")
+    # A weigh-in is never dated after the day it is logged: without this bound a future --date
+    # is "not today", so it walked past the clock guard unmarked (i-20261208-090633).
+    if d > date.today():
+        raise argparse.ArgumentTypeError(
+            f"{s} is in the future; a weigh-in cannot be. Give the day it was TAKEN")
+    return d.isoformat()
 
 
 def kg(s):
