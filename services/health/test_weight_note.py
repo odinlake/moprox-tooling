@@ -99,12 +99,24 @@ class T(unittest.TestCase):
         self.assertFalse(self.log.exists())
         p = self.run_cli("--kg", "72.9", "--time", "evening", hour="6")
         self.assertEqual(p.returncode, 2)
+        # --date <today> is today: the guard resolves the date, it does not test for the flag
+        today = datetime.now().date().isoformat()
+        for time, hour in (("morning", "21"), ("evening", "6")):
+            p = self.run_cli("--kg", "72.9", "--time", time, "--date", today, hour=hour)
+            self.assertEqual(p.returncode, 2, (time, p.stderr))
+            self.assertIn("ASK the operator", p.stderr)
+        self.assertFalse(self.log.exists())
         self.assertEqual(self.run_cli("--kg", "72.9", "--time", "morning", "--reported-late",
                                       hour="21").returncode, 0)
+        self.assertIs(self.rows()[0]["reported_late"], True)
         self.assertEqual(self.run_cli("--kg", "72.9", "--time", "morning", "--date", "2026-12-01",
                                       hour="21").returncode, 0)
         self.assertEqual(self.run_cli("--kg", "72.9", "--time", "unknown", hour="21").returncode, 0)
         self.assertEqual(len(self.rows()), 3)
+        self.assertNotIn("reported_late", self.rows()[1])       # a past date never hit the guard
+        # the flag on a reading the clock agrees with records nothing
+        self.run_cli("--kg", "72.9", "--time", "evening", "--reported-late", hour="21")
+        self.assertNotIn("reported_late", self.rows()[3])
 
     def test_supersedes_replaces_a_row(self):
         p = self.run_cli("--kg", "72.9", "--time", "morning")

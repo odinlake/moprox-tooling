@@ -35,7 +35,10 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
   - A clock that contradicts --time is refused, for a reading logged for today: `morning` after
     15:00 or `evening` before noon. That is a question for the operator, not a guess; if he
     confirms, repeat with --reported-late. (2026-12-07: an evening 72.9 sent at 21:36 was logged
-    as that morning's, and there was no way to take it back.)
+    as that morning's, and there was no way to take it back.) "Today" is the RESOLVED date:
+    `--date <today>` is refused exactly as no --date is; only a past --date is exempt. A row that
+    got past the refusal with --reported-late carries "reported_late": true, so the confirmation
+    is readable in --live/--show (i-20261208-080948).
 
   weight_note.py --kg 73.4 --time morning
   weight_note.py --kg 75.4 --time evening --scale tanita --note "same weigh-in as the Salter 75.0"
@@ -328,22 +331,30 @@ def main():
         ap.error("--kg and --time are required (or --retract ROW, --show, --live)")
     sup = rid(one_row(ap, "--supersedes", a.supersedes)) if a.supersedes is not None else None
     hour = int(os.environ.get("WEIGHT_NOTE_HOUR", now.hour))      # the env is for the tests
-    if not a.date and not a.reported_late and (
-            (a.time == "morning" and hour >= LATE_MORNING_FROM)
-            or (a.time == "evening" and hour < EARLY_EVENING_BEFORE)):
+    # Keyed on the resolved DATE, not on whether --date was typed: `--date <today>` used to walk
+    # straight past this (i-20261208-080948).
+    today = date.today().isoformat()
+    day = a.date or today
+    contradicted = day == today and (
+        (a.time == "morning" and hour >= LATE_MORNING_FROM)
+        or (a.time == "evening" and hour < EARLY_EVENING_BEFORE))
+    if contradicted and not a.reported_late:
         ap.error("--time %s for today, but it is %02d:xx here. Nothing was logged. Do not guess: "
                  "ASK the operator which weigh-in this is. If it really is a %s reading he is "
-                 "only reporting now, repeat with --reported-late; if it was taken on another "
-                 "day, give --date." % (a.time, hour, a.time))
+                 "only reporting now, repeat with --reported-late; if it was taken on an "
+                 "EARLIER day, give that day as --date (today's date changes nothing)."
+                 % (a.time, hour, a.time))
     if a.model and a.scale != "tanita":
         ap.error("--model names a Tanita and needs --scale tanita; "
                  "the Salter's model is not on record")
 
     rec = {"ts": now.isoformat(timespec="seconds"),
-           "date": a.date or date.today().isoformat(),
-           "time": None if a.time == "unknown" else a.time,
-           "kg": a.kg, "approx": a.approx, "source": "operator", "agent": a.agent,
-           "scale": a.scale}
+           "date": day,
+           "time": None if a.time == "unknown" else a.time}
+    if contradicted:        # only reachable with --reported-late: the operator confirmed it
+        rec["reported_late"] = True
+    rec.update({"kg": a.kg, "approx": a.approx, "source": "operator", "agent": a.agent,
+                "scale": a.scale})
     if a.scale == "tanita":
         rec["model"] = a.model or TANITA_MODELS[0]
         rec["reference"] = True
