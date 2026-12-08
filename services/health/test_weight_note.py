@@ -228,6 +228,125 @@ class T(unittest.TestCase):
         self.assertEqual((tomb["exclude"], tomb["kg"]), ("retracted", 72.9))
         self.assertEqual([(r["time"], r["kg"]) for r in self.live()], [("evening", 72.9)])
 
+    # --- a correction takes its side of the scale switch, and its default scale/model, from the
+    # --- row it corrects (i-20261208-174127). Pre-switch rows are seeded straight into the log.
+    PRE = {"date": "2026-11-26", "time": "morning", "kg": 74.2, "approx": False,
+           "source": "operator", "agent": "coach", "note": ""}
+
+    def seed(self, **kw):
+        row = dict(self.PRE, **kw)
+        with self.log.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+        return row
+
+    def correct(self, ref, *extra):
+        p = self.run_cli("--kg", "74.0", "--time", "morning", "--date", "2026-11-26",
+                         "--supersedes", ref, *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return self.rows()[-1], p
+
+    def shown(self, flag="--live"):
+        p = self.run_cli(flag)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return [json.loads(l) for l in p.stdout.splitlines()]
+
+    def test_bare_correction_of_a_pre_switch_salter_row_stays_primary_salter(self):
+        self.seed(ts="2026-11-26T06:19:32+00:00", scale="salter")
+        r, p = self.correct("2026-11-26T06:19:32+00:00")
+        self.assertEqual(r["scale"], "salter")
+        self.assertNotIn("model", r)
+        self.assertNotIn("reference", r)
+        self.assertNotIn("retired", p.stderr)
+        self.assertEqual(list(r)[-3:], ["scale", "supersedes", "note"])
+        (live,) = self.shown()
+        self.assertEqual(live["kg"], 74.0)
+        self.assertNotIn("reference", live)
+
+    def test_bare_correction_of_a_row_without_scale_or_ts_is_salter(self):
+        for kw in ({"ts": "2026-11-12T06:10:00+00:00"}, {}):          # no `scale`; no `ts` either
+            self.log.write_text("")
+            t = self.seed(**kw)
+            sys.path.insert(0, str(CLI.parent))
+            import weight_note
+            r, p = self.correct(weight_note.rid(t))
+            self.assertEqual(r["scale"], "salter", kw)
+            self.assertNotIn("model", r)
+            self.assertNotIn("reference", r)
+            self.assertNotIn("retired", p.stderr)
+
+    def test_bare_correction_of_a_pre_switch_tanita_row_stays_reference(self):
+        for model in ("HD-395", "BC-730"):
+            self.log.write_text("")
+            self.seed(ts="2026-11-26T06:19:40+00:00", scale="tanita", model=model, reference=True)
+            r, _ = self.correct("2026-11-26T06:19:40+00:00")
+            self.assertEqual((r["scale"], r["model"]), ("tanita", model))
+            self.assertIs(r["reference"], True)
+            (live,) = self.shown()
+            self.assertIs(live["reference"], True, model)
+
+    def test_correction_of_a_correction_keeps_the_roots_side(self):
+        self.seed(ts="2026-11-26T06:19:32+00:00", scale="salter")
+        first, _ = self.correct("2026-11-26T06:19:32+00:00")
+        self.assertGreater(datetime.fromisoformat(first["ts"]),
+                           datetime.fromisoformat("2026-11-26T21:37:00+00:00"))
+        sys.path.insert(0, str(CLI.parent))
+        import weight_note
+        second, p = self.correct(weight_note.rid(first))
+        self.assertEqual(second["scale"], "salter")
+        self.assertNotIn("reference", second)
+        self.assertNotIn("retired", p.stderr)
+        (live,) = self.shown()
+        self.assertEqual(live["rid"], weight_note.rid(second))
+        self.assertNotIn("reference", live)
+        self.assertEqual([r.get("reference", False) for r in self.shown("--show")], [False] * 3)
+
+    def test_explicit_scale_on_a_correction_wins_and_is_judged_on_the_targets_side(self):
+        self.seed(ts="2026-11-26T06:19:32+00:00", scale="salter")
+        r, _ = self.correct("2026-11-26T06:19:32+00:00", "--scale", "tanita")
+        self.assertEqual((r["scale"], r["model"]), ("tanita", "HD-395"))
+        self.assertIs(r["reference"], True)               # the HD-395 was not primary then
+        self.log.write_text("")
+        self.seed(ts="2026-11-26T06:19:32+00:00", scale="salter")
+        r, _ = self.correct("2026-11-26T06:19:32+00:00", "--model", "BC-730")   # implies tanita
+        self.assertEqual((r["scale"], r["model"], r["reference"]), ("tanita", "BC-730", True))
+
+    def test_correction_of_a_post_switch_row_is_unchanged(self):
+        sys.path.insert(0, str(CLI.parent))
+        import weight_note
+        self.run_cli("--kg", "73.4", "--time", "morning")
+        (t,) = self.rows()
+        p = self.run_cli("--kg", "73.5", "--time", "morning", "--supersedes", weight_note.rid(t))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = self.rows()[-1]
+        self.assertEqual((r["scale"], r["model"]), ("tanita", "HD-395"))
+        self.assertNotIn("reference", r)
+        p = self.run_cli("--kg", "73.6", "--time", "morning", "--supersedes", weight_note.rid(r),
+                         "--scale", "salter")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = self.rows()[-1]
+        self.assertEqual(r["scale"], "salter")
+        self.assertIs(r["reference"], True)               # the Salter after its retirement
+        self.assertEqual(len([l for l in p.stderr.splitlines() if "retired" in l]), 1)
+
+    def test_retract_of_a_pre_switch_row_takes_the_targets_side(self):
+        self.seed(ts="2026-11-26T06:19:32+00:00", scale="salter")
+        p = self.run_cli("--retract", "2026-11-26T06:19:32+00:00", "--note", "never given")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        tomb = self.rows()[-1]
+        self.assertEqual((tomb["scale"], tomb["exclude"]), ("salter", "retracted"))
+        self.assertNotIn("reference", tomb)
+        self.assertEqual([r.get("reference", False) for r in self.shown("--show")], [False, False])
+        self.assertEqual(self.shown(), [])
+        self.log.write_text("")
+        self.seed(ts="2026-11-26T06:19:40+00:00", scale="tanita", model="HD-395", reference=True)
+        self.run_cli("--retract", "2026-11-26T06:19:40+00:00", "--note", "never given")
+        self.assertIs(self.rows()[-1]["reference"], True)
+
+    def test_unresolvable_supersedes_falls_back_to_the_rows_own_ts(self):
+        self.seed(ts="2026-12-01T06:00:00+00:00", scale="salter", supersedes="feedfacefeed")
+        self.seed(ts="2026-11-20T06:00:00+00:00", scale="salter", supersedes="feedfacefeed")
+        self.assertEqual([r.get("reference", False) for r in self.shown("--show")], [True, False])
+
     def test_persona_name_is_refused_and_writes_nothing(self):
         """--agent takes an estate AGENT_ID, not the persona name a prompt gave the session."""
         if not (Path.home() / "projects/private-data/agents/coach").is_dir():

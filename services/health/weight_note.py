@@ -16,12 +16,23 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
   - Which scale is primary, and what "reference" means, is ONE rule: is_reference() below. The
     HD-395 (`scale: tanita, model: HD-395`) is the PRIMARY series from PRIMARY_SWITCH, 2026-11-26
     21:37 UTC, when the operator retired the Salter (its memory hold, reproduced); the Salter was
-    primary before. "reference": true means "not the primary series, leave out of means". A row's
-    side of the switch is its `ts` (when it was recorded); a row with no ts is before it.
+    primary before. "reference": true means "not of the series that was primary when the
+    WEIGH-IN was taken, leave out of means". A row's side of the switch is its `ts` (recorded
+    within minutes of the reading); a row with no ts is before it. A CORRECTION (--supersedes,
+    --retract) is the same weigh-in restated, so it takes its side of the switch from the row it
+    corrects, not from when it was typed (i-20261208-174127).
       * `--scale` defaults to `tanita`, `--model` to HD-395: a bare call logs the live scale, with
         no "reference".
       * `--model BC-730` (the old Tanita) and `--scale salter` (the retired scale; accepted, with
         a line on stderr) are written with "reference": true.
+      * With --supersedes and NEITHER --scale NOR --model, the new row keeps the corrected row's
+        scale and model (a row with no `scale` is the Salter): correcting a pre-switch Salter
+        reading writes `scale: salter`, no model, no "reference". Passing --scale or --model on
+        a correction still wins; that is how a wrong-scale row is fixed. Nothing else is kept:
+        --date still defaults to TODAY, so a correction of an earlier day's row must pass --date.
+      * Known and accepted: a FIRST-TIME late report of a pre-switch Salter reading (no
+        --supersedes, --date before the switch) is still written "reference": true, because its
+        only instant is its `ts`.
       * --live and --show print "reference" from the rule, NOT from the file. The 23 HD-395 rows
         recorded between the switch and this change (ts 2026-11-26T21:37:37 .. 2026-12-08T06:26:14,
         the last of them the log's newest row at the time) carry a legacy "reference": true in the
@@ -118,16 +129,19 @@ PRIMARY_SWITCH = datetime(2026, 11, 26, 21, 37, tzinfo=timezone.utc)
 PRIMARY_MODEL = TANITA_MODELS[0]
 
 
-def is_reference(row):
-    """True if `row` is NOT of the series that was primary when it was recorded.
+def is_reference(row, rows):
+    """True if `row` is NOT of the series that was primary when its weigh-in was taken.
 
     The one place this is decided: the writer stores "reference" from it and --live/--show print
-    it from it, whatever the raw row says. Keyed on `ts`, compared as aware datetimes. No `ts`
-    (the first hand-written rows) is before the switch. A `ts` that is present but unusable is
-    reported at err and read as before the switch, like the rows that have none.
+    it from it, whatever the raw row says. The instant is the row's `ts`, EXCEPT for a correction:
+    a row with `supersedes` is the same weigh-in restated, so it takes the `ts` of the root of its
+    supersedes chain in `rows` (the log), not the moment the correction was typed
+    (i-20261208-174127). Scale and model are always read from the row itself. Compared as aware
+    datetimes. No `ts` (the first hand-written rows) is before the switch. A `ts` that is present
+    but unusable is reported at err and read as before the switch, like the rows that have none.
     """
     after = False
-    ts = row.get("ts")
+    ts = reading_ts(row, rows)
     if ts is not None:
         try:
             after = datetime.fromisoformat(ts) >= PRIMARY_SWITCH
@@ -137,6 +151,21 @@ def is_reference(row):
     if row.get("scale") == "tanita":
         return not (after and row.get("model") == PRIMARY_MODEL)
     return after                                  # the Salter, or a row from before `scale`
+
+
+def reading_ts(row, rows):
+    """The `ts` that stands for when `row`'s weigh-in was taken: its own, or, for a correction,
+    that of the root of its `supersedes` chain. A link that names no row or several, or a cycle,
+    is not followed at all: the row's own ts is used (retracted_by() is what reports such a link
+    at err, on every read)."""
+    cur, seen = row, {rid(row)}
+    while cur.get("supersedes") is not None:
+        hit = [t for t in resolve(cur["supersedes"], rows) if rid(t) != rid(cur)]
+        if len(hit) != 1 or rid(hit[0]) in seen:
+            return row.get("ts")
+        cur = hit[0]
+        seen.add(rid(cur))
+    return cur.get("ts")
 
 
 def iso_date(s):
@@ -233,7 +262,8 @@ def show(live):
     whether to count those is the reader's call, per README.
 
     `reference` is printed from is_reference(), not from the file: the HD-395 rows written while
-    every Tanita row was flagged are the primary series and print without it. `rid` is of the RAW
+    every Tanita row was flagged are the primary series and print without it. A correction prints
+    the side of the switch of the row it corrects. `rid` is of the RAW
     row, so ids and `supersedes` links are the file's.
     """
     rows = log_rows()
@@ -244,7 +274,7 @@ def show(live):
             if live:
                 continue
             out["superseded_by"] = gone[out["rid"]]
-        if is_reference(r):
+        if is_reference(r, rows):
             out["reference"] = True
         else:
             out.pop("reference", None)
@@ -254,9 +284,8 @@ def show(live):
     return 0
 
 
-def one_row(ap, flag, ref):
-    """The single live row `ref` names, or a refusal that lists what it could have meant."""
-    rows = log_rows()
+def one_row(ap, flag, ref, rows):
+    """The single live row `ref` names in `rows`, or a refusal that lists what it could have meant."""
     hit = resolve(ref, rows)
     if not hit:
         ap.error("%s %s names no row in %s (see --show for ids)" % (flag, ref, LOG))
@@ -340,10 +369,11 @@ def main():
                          "'unknown' writes null")
     # The docstring body never reaches --help (description= takes its FIRST LINE only), and
     # --help is what README.md points a caller at, so the rule has to be said here too.
-    ap.add_argument("--scale", choices=["salter", "tanita"], default="tanita",
+    ap.add_argument("--scale", choices=["salter", "tanita"],
                     help="default tanita: the HD-395, the primary series since 2026-11-26. "
                          "salter is the RETIRED scale: still accepted, written with "
-                         "reference: true (left out of means)")
+                         "reference: true (left out of means). With --supersedes and neither "
+                         "--scale nor --model, the corrected row's scale and model are kept")
     ap.add_argument("--model", choices=TANITA_MODELS,
                     help=f"which Tanita; default {TANITA_MODELS[0]}, the current one. BC-730 rows "
                          "are written with reference: true. Not with --scale salter")
@@ -361,7 +391,9 @@ def main():
                          "moprox-dev@ instances")
     ap.add_argument("--supersedes", metavar="ROW",
                     help="this reading REPLACES the row ROW (its rid, an rid prefix, or its ts): "
-                         "use it to fix a wrong kg, --time or --date")
+                         "use it to fix a wrong kg, --time or --date. It keeps ROW's scale and model "
+                         "unless --scale/--model is passed, and ROW's side of the 2026-11-26 "
+                         "scale switch (reference) always; --date is NOT kept")
     ap.add_argument("--retract", metavar="ROW",
                     help="ROW should not exist; takes no --kg/--time. Say why in --note")
     ap.add_argument("--reported-late", action="store_true",
@@ -385,23 +417,27 @@ def main():
                      "corrected reading use --supersedes")
         if not a.note.strip():
             ap.error("--retract needs --note saying why the row is wrong")
-        t = one_row(ap, "--retract", a.retract)
+        rows = log_rows()
+        t = one_row(ap, "--retract", a.retract, rows)
         # A copy of the target marked exclude, so a reader that only knows "drop exclude rows"
         # does not count the tombstone as a second weigh-in. `reference` is NOT copied with the
-        # rest: it is DERIVED, and this copy carries a new `ts`, so is_reference() has to decide
-        # it again -- exactly as the append path below does. Copying it writes a row whose stored
+        # rest: it is DERIVED, so is_reference() has to decide it again -- exactly as the append
+        # path below does, and on the TARGET's side of the switch (the tombstone names it in
+        # `supersedes`), not on that of the new `ts` (i-20261208-174127). Copying it writes a row whose stored
         # flag the live rule denies, which is the class the one-rule change landed to stop
         # writing: retracting any of the 23 legacy-flagged HD-395 rows made a 24th (i-20261208-130915).
         rec = dict(t, ts=now.isoformat(timespec="seconds"), agent=a.agent,
                    exclude=RETRACTED, supersedes=rid(t), note=a.note)
         rec.pop("reference", None)
-        if is_reference(rec):
+        if is_reference(rec, rows):
             rec["reference"] = True
         return append(rec)
 
     if a.kg is None or a.time is None:
         ap.error("--kg and --time are required (or --retract ROW, --show, --live)")
-    sup = rid(one_row(ap, "--supersedes", a.supersedes)) if a.supersedes is not None else None
+    rows = log_rows()
+    target = one_row(ap, "--supersedes", a.supersedes, rows) if a.supersedes is not None else None
+    sup = rid(target) if target is not None else None
     hour = int(os.environ.get("WEIGHT_NOTE_HOUR", now.hour))      # the env is for the tests
     # Keyed on the resolved DATE, not on whether --date was typed: `--date <today>` used to walk
     # straight past this (i-20261208-080948).
@@ -416,7 +452,7 @@ def main():
                  "only reporting now, repeat with --reported-late; if it was taken on an "
                  "EARLIER day, give that day as --date (today's date changes nothing)."
                  % (a.time, hour, a.time))
-    if a.model and a.scale != "tanita":
+    if a.model and a.scale == "salter":
         ap.error("--model names a Tanita and cannot go with --scale salter; "
                  "the Salter's model is not on record")
 
@@ -429,22 +465,34 @@ def main():
     # (i-20261208-101102). Same-day with a clock that agrees: the flag still records nothing.
     if contradicted or (a.reported_late and day != today):
         rec["reported_late"] = True
+    # A correction that names neither --scale nor --model is the same weigh-in on the same
+    # device: it keeps the corrected row's scale and model (no `scale` at all is the Salter, from
+    # before the field). Otherwise what was passed, and for the rest the live scale.
+    if target is not None and a.scale is None and a.model is None:
+        scale, model = target.get("scale") or "salter", target.get("model")
+    else:
+        scale = a.scale or "tanita"
+        model = (a.model or TANITA_MODELS[0]) if scale == "tanita" else None
     rec.update({"kg": a.kg, "approx": a.approx, "source": "operator", "agent": a.agent,
-                "scale": a.scale})
-    if a.scale == "tanita":
-        rec["model"] = a.model or TANITA_MODELS[0]
-    if is_reference(rec):
+                "scale": scale})
+    if model is not None:
+        rec["model"] = model
+    if sup:
+        rec["supersedes"] = sup       # set before is_reference(), which follows it to the target
+    if is_reference(rec, rows):
         rec["reference"] = True
+    rec.pop("supersedes", None)       # and re-added below, where the field has always sat
     if a.exclude:
         rec["exclude"] = a.exclude
     if sup:
         rec["supersedes"] = sup
     rec["note"] = a.note
     append(rec)
-    if a.scale == "salter":
+    if scale == "salter" and rec.get("reference"):      # not a corrected pre-switch Salter row
         print("note: the Salter was retired on 2026-11-26; this row was written with "
-              "reference: true (not the primary series). The live scale is the default: "
-              "omit --scale", file=sys.stderr)
+              "reference: true (not the primary series)."
+              + (" The live scale is the default: omit --scale" if a.scale else ""),
+              file=sys.stderr)
     return 0
 
 
