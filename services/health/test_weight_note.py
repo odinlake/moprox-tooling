@@ -32,25 +32,70 @@ class T(unittest.TestCase):
         self.assertIsNotNone(ts.utcoffset())
         self.assertLess(abs((datetime.now().astimezone() - ts).total_seconds()), 60)
         self.assertEqual((r["kg"], r["time"], r["scale"], r["source"], r["agent"], r["approx"]),
-                         (73.4, "morning", "salter", "operator", "coach", False))
+                         (73.4, "morning", "tanita", "operator", "coach", False))
         self.assertEqual(r["date"], ts.date().isoformat())
         self.assertNotIn("reference", r)
         self.assertNotIn("exclude", r)
-        self.assertNotIn("model", r)
+        self.assertEqual(r["model"], "HD-395")          # the live scale, without being asked
         self.assertEqual(json.loads(p.stdout), r)
+        self.assertNotIn("retired", p.stderr)
 
-    def test_tanita_is_reference(self):
+    def test_explicit_tanita_is_the_primary_series_too(self):
         self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--note", "pair")
         (r,) = self.rows()
+        self.assertNotIn("reference", r)
+        self.assertEqual((r["scale"], r["model"], r["note"]), ("tanita", "HD-395", "pair"))
+
+    def test_retired_salter_is_accepted_as_reference_and_says_so(self):
+        p = self.run_cli("--kg", "73.4", "--time", "morning", "--scale", "salter")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (r,) = self.rows()
         self.assertIs(r["reference"], True)
-        self.assertEqual((r["scale"], r["note"]), ("tanita", "pair"))
+        self.assertEqual(r["scale"], "salter")
+        self.assertNotIn("model", r)
+        self.assertEqual(list(r)[-3:], ["scale", "reference", "note"])
+        self.assertEqual(len([l for l in p.stderr.splitlines() if "retired" in l]), 1)
+
+    def test_old_tanita_is_reference(self):
+        p = self.run_cli("--kg", "73.8", "--time", "morning", "--model", "BC-730")    # no --scale
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (r,) = self.rows()
+        self.assertIs(r["reference"], True)
+        self.assertEqual(list(r)[-4:], ["scale", "model", "reference", "note"])
+        self.assertEqual((r["scale"], r["model"]), ("tanita", "BC-730"))
+
+    def test_views_print_reference_from_the_rule_not_from_the_file(self):
+        """The HD-395 rows written while every Tanita row was flagged are the primary series."""
+        sys.path.insert(0, str(CLI.parent))
+        import weight_note
+        base = {"date": "2026-11-26", "time": "evening", "kg": 75.0, "approx": False,
+                "source": "operator", "agent": "coach", "note": ""}
+        raw = [dict(base),                                                       # no ts, no scale
+               dict(base, ts="2026-11-21T21:51:00+00:00", scale="salter"),
+               dict(base, ts="2026-11-21T21:51:00+00:00", scale="tanita", model="BC-730", reference=True),
+               dict(base, ts="2026-11-26T06:19:32+00:00", scale="tanita", model="HD-395", reference=True),
+               dict(base, ts="2026-11-26T21:37:37+00:00", scale="tanita", model="HD-395", reference=True),
+               dict(base, ts="2026-11-26T22:37:37+01:00", scale="tanita", model="HD-395", reference=True),
+               dict(base, ts="2026-11-26T22:36:59+01:00", scale="tanita", model="HD-395", reference=True),
+               dict(base, ts="2026-12-08T06:26:14+00:00", scale="tanita", model="BC-730", reference=True),
+               dict(base, ts="2026-12-08T06:26:14+00:00", scale="tanita", model="HD-395"),
+               dict(base, ts="2026-12-08T06:26:15+00:00", scale="salter")]
+        want = [False, False, True, True, False, False, True, True, False, True]
+        self.log.write_text("".join(json.dumps(r) + "\n" for r in raw))
+        for flag in ("--live", "--show"):
+            p = self.run_cli(flag)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            shown = [json.loads(l) for l in p.stdout.splitlines()]
+            self.assertEqual([r.get("reference", False) for r in shown], want, flag)
+            self.assertEqual([r["rid"] for r in shown], [weight_note.rid(r) for r in raw], flag)
+        self.assertEqual(self.rows(), raw)                                       # the file is untouched
 
     def test_tanita_model_defaults_to_the_current_one_right_after_scale(self):
         self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita")
         (r,) = self.rows()
         self.assertEqual(r["model"], "HD-395")
         keys = list(r)
-        self.assertEqual(keys[keys.index("scale"):], ["scale", "model", "reference", "note"])
+        self.assertEqual(keys[keys.index("scale"):], ["scale", "model", "note"])
 
     def test_tanita_model_can_name_the_old_one(self):
         p = self.run_cli("--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita",
@@ -72,8 +117,13 @@ class T(unittest.TestCase):
         self.run_cli("--kg", "75.5", "--time", "evening", "--reported-late", "--scale", "tanita",
                      "--exclude", "illness")
         (r,) = self.rows()
-        self.assertIs(r["reference"], True)
+        self.assertNotIn("reference", r)
         self.assertEqual(r["exclude"], "illness")
+        self.assertEqual(list(r)[-3:], ["model", "exclude", "note"])
+        self.log.unlink()
+        self.run_cli("--kg", "75.5", "--time", "evening", "--reported-late", "--model", "BC-730",
+                     "--exclude", "illness")
+        (r,) = self.rows()
         self.assertEqual(list(r)[-3:], ["reference", "exclude", "note"])
 
     def test_unknown_time_is_null_and_date_is_kept(self):
@@ -209,7 +259,6 @@ class T(unittest.TestCase):
                      ["--kg", "73.4", "--time", "morning", "--exclude", "Illness"],
                      ["--kg", "73.4", "--time", "morning", "--exclude", "x"],
                      ["--kg", "73.4", "--time", "morning", "--exclude"],
-                     ["--kg", "73.4", "--time", "morning", "--model", "HD-395"],   # salter
                      ["--kg", "73.4", "--time", "morning", "--scale", "salter", "--model", "BC-730"],
                      ["--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--model", "hd395"],
                      ["--kg", "75.4", "--time", "evening", "--reported-late", "--scale", "tanita", "--model"],

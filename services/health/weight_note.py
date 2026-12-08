@@ -13,16 +13,21 @@ WHY THIS EXISTS
 RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
   - --time is required and is never guessed from the clock: say morning or evening as the
     operator means it, or `unknown` (written as null).
-  - Two scales, and the one this writer defaults to is retired. `--scale` still defaults to
-    `salter`, but the operator retired the Salter on 2026-11-26 21:37 (its memory hold,
-    reproduced) and the HD-395 has been the PRIMARY series since that instant; no further Salter
-    rows are expected. A Tanita reading is `--scale tanita` and is still written with
-    "reference": true, which is this writer's FIXED BEHAVIOUR and no longer its meaning: a reader
-    must NOT drop the HD-395's rows from means on that flag (private-data/health/README.md, "for
-    `model: "HD-395"` rows from that ts on, IGNORE `reference`"), or the series it reads ends on
-    the last Salter row. Moving the default, retiring `--scale salter`, and whether "reference"
-    should still be written for the HD-395 at all, are open decisions and not oversights:
-    i-20261208-130915.
+  - Which scale is primary, and what "reference" means, is ONE rule: is_reference() below. The
+    HD-395 (`scale: tanita, model: HD-395`) is the PRIMARY series from PRIMARY_SWITCH, 2026-11-26
+    21:37 UTC, when the operator retired the Salter (its memory hold, reproduced); the Salter was
+    primary before. "reference": true means "not the primary series, leave out of means". A row's
+    side of the switch is its `ts` (when it was recorded); a row with no ts is before it.
+      * `--scale` defaults to `tanita`, `--model` to HD-395: a bare call logs the live scale, with
+        no "reference".
+      * `--model BC-730` (the old Tanita) and `--scale salter` (the retired scale; accepted, with
+        a line on stderr) are written with "reference": true.
+      * --live and --show print "reference" from the rule, NOT from the file. The HD-395 rows
+        recorded between the switch and this change (ts 2026-11-26T21:37:37 .. 2026-12-07) carry
+        a legacy "reference": true in the raw file, from when every Tanita row got one; the views
+        do not show it. They were not rewritten: a row's rid is a hash of its content. So "drop
+        the reference and exclude rows" is right on --live output and wrong on the raw file
+        (i-20261208-130915).
   - Every Tanita row carries "model", written here without being asked: HD-395 (the current
     Tanita, TANITA_MODELS[0]) unless `--model BC-730` says the old one was used. Do not put the
     model in --note. The Salter's model is not on record: its rows have no "model", and --model
@@ -55,14 +60,14 @@ RULES OF USE (see also private-data/health/README.md, "weight.jsonl")
     there as "on time".
 
   weight_note.py --kg 73.4 --time morning
-  weight_note.py --kg 75.4 --time evening --scale tanita --note "same weigh-in as the Salter 75.0"
+  weight_note.py --kg 73.8 --time morning --model BC-730 --note "same weigh-in, on the old Tanita"
   weight_note.py --kg 72.4 --time morning --exclude illness --note "fever 38 C since yesterday"
   weight_note.py --kg 72.9 --time evening --supersedes 3fa9c1d20b7e --note "was logged as morning"
   weight_note.py --retract 2026-12-07T21:36:56+00:00 --note "duplicate of the evening row"
   weight_note.py --live | tail -5
 """
 import argparse, hashlib, json, os, re, sys
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -106,6 +111,32 @@ UNKNOWN_AGENT = "unknown"
 # The first entry is the Tanita in use and the default. When the reference device changes
 # again, add the new model at the front: nothing else needs to change.
 TANITA_MODELS = ("HD-395", "BC-730")
+
+# The instant the operator retired the Salter and the HD-395 became the primary series. The first
+# HD-395-only row is ts 2026-11-26T21:37:37+00:00; the last paired morning is 06:19:32 that day.
+PRIMARY_SWITCH = datetime(2026, 11, 26, 21, 37, tzinfo=timezone.utc)
+PRIMARY_MODEL = TANITA_MODELS[0]
+
+
+def is_reference(row):
+    """True if `row` is NOT of the series that was primary when it was recorded.
+
+    The one place this is decided: the writer stores "reference" from it and --live/--show print
+    it from it, whatever the raw row says. Keyed on `ts`, compared as aware datetimes. No `ts`
+    (the first hand-written rows) is before the switch. A `ts` that is present but unusable is
+    reported at err and read as before the switch, like the rows that have none.
+    """
+    after = False
+    ts = row.get("ts")
+    if ts is not None:
+        try:
+            after = datetime.fromisoformat(ts) >= PRIMARY_SWITCH
+        except (TypeError, ValueError) as e:      # not ISO, or no zone offset to compare with
+            errlog.err(f"{WHO}: ts {ts!r} is not an offset-aware ISO time; row read as recorded "
+                       "before the primary-scale switch", e)
+    if row.get("scale") == "tanita":
+        return not (after and row.get("model") == PRIMARY_MODEL)
+    return after                                  # the Salter, or a row from before `scale`
 
 
 def iso_date(s):
@@ -200,6 +231,10 @@ def show(live):
     --live drops: corrected rows and the tombstones --retract wrote are left out, so what
     remains is one row per real weigh-in. Rows with `exclude`/`reference` are still there:
     whether to count those is the reader's call, per README.
+
+    `reference` is printed from is_reference(), not from the file: the HD-395 rows written while
+    every Tanita row was flagged are the primary series and print without it. `rid` is of the RAW
+    row, so ids and `supersedes` links are the file's.
     """
     rows = log_rows()
     gone = retracted_by(rows)
@@ -209,6 +244,10 @@ def show(live):
             if live:
                 continue
             out["superseded_by"] = gone[out["rid"]]
+        if is_reference(r):
+            out["reference"] = True
+        else:
+            out.pop("reference", None)
         if live and r.get("exclude") == RETRACTED:
             continue
         print(json.dumps(out, ensure_ascii=False))
@@ -300,14 +339,14 @@ def main():
                     help="which weigh-in this is; never inferred from the clock. "
                          "'unknown' writes null")
     # The docstring body never reaches --help (description= takes its FIRST LINE only), and
-    # --help is what README.md points a caller at, so the retirement has to be said here too.
-    ap.add_argument("--scale", choices=["salter", "tanita"], default="salter",
-                    help="tanita rows are also written with reference: true. The default is NOT "
-                         "the live device: the Salter was retired 2026-11-26 and the HD-395 "
-                         "(--scale tanita) is the primary series (i-20261208-130915)")
+    # --help is what README.md points a caller at, so the rule has to be said here too.
+    ap.add_argument("--scale", choices=["salter", "tanita"], default="tanita",
+                    help="default tanita: the HD-395, the primary series since 2026-11-26. "
+                         "salter is the RETIRED scale: still accepted, written with "
+                         "reference: true (left out of means)")
     ap.add_argument("--model", choices=TANITA_MODELS,
-                    help=f"which Tanita (with --scale tanita only); default {TANITA_MODELS[0]}, "
-                         "the current one")
+                    help=f"which Tanita; default {TANITA_MODELS[0]}, the current one. BC-730 rows "
+                         "are written with reference: true. Not with --scale salter")
     ap.add_argument("--date", type=iso_date,
                     help="day of the weigh-in (YYYY-MM-DD); default today, local time")
     ap.add_argument("--approx", action="store_true",
@@ -371,7 +410,7 @@ def main():
                  "EARLIER day, give that day as --date (today's date changes nothing)."
                  % (a.time, hour, a.time))
     if a.model and a.scale != "tanita":
-        ap.error("--model names a Tanita and needs --scale tanita; "
+        ap.error("--model names a Tanita and cannot go with --scale salter; "
                  "the Salter's model is not on record")
 
     rec = {"ts": now.isoformat(timespec="seconds"),
@@ -387,13 +426,19 @@ def main():
                 "scale": a.scale})
     if a.scale == "tanita":
         rec["model"] = a.model or TANITA_MODELS[0]
+    if is_reference(rec):
         rec["reference"] = True
     if a.exclude:
         rec["exclude"] = a.exclude
     if sup:
         rec["supersedes"] = sup
     rec["note"] = a.note
-    return append(rec)
+    append(rec)
+    if a.scale == "salter":
+        print("note: the Salter was retired on 2026-11-26; this row was written with "
+              "reference: true (not the primary series). The live scale is the default: "
+              "omit --scale", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
