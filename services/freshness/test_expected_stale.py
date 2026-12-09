@@ -112,6 +112,27 @@ raised, errs, out = run([polar(detail=None, expected_stale={"until": "January", 
 case("malformed: the err does not wait for a breach", len(errs), 1)
 case("malformed, lane ok: nothing raised", raised, [])
 
+# --- a well-formed date past PAUSE_MAX_DAYS is malformed too: it is the one spelling of "a pause
+# --- with no end" the shape checks cannot see (every year/month slip leaves a valid date).
+case("the bound itself is still accepted",
+     check.expected_stale(polar(expected_stale=pause(check.PAUSE_MAX_DAYS)), TODAY)[0], "active")
+try:
+    got = check.expected_stale(polar(expected_stale=pause(check.PAUSE_MAX_DAYS + 1)), TODAY)[0]
+except ValueError as exc:
+    got = f"ValueError mentioning the distance: {str(check.PAUSE_MAX_DAYS + 1) in str(exc)}"
+case("one day over it is not", got, "ValueError mentioning the distance: True")
+
+SLIP = (datetime.fromisoformat("2927-01-10").date() - TODAY).days   # the live value, one char out
+for label, offset in [("one day over", check.PAUSE_MAX_DAYS + 1),
+                      ("2027-01-10 mistyped 2927-01-10", SLIP)]:
+    raised, errs, out = run([polar(expected_stale=pause(offset))])
+    case(f"over the bound ({label}): raised as normal, no suffix", raised,
+         [("polar", "polar 344.0 h")])
+    case(f"over the bound ({label}): one err naming the lane and the date",
+         [("polar" in e and "expected_stale" in e and day(offset) in e) for e in errs], [True])
+    case(f"over the bound ({label}): not printed as EXPECTED",
+         [l for l in out if l.startswith("EXPECTED")], [])
+
 # --- a pause on one lane of the pair must not hide the other.
 raised, errs, out = run([tg(), polar(expected_stale=pause())])
 case("paused polar + unpaused technogym: technogym raised alone, under its own name", raised,

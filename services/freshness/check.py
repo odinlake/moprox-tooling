@@ -48,6 +48,17 @@ HOUR = 3600.0
 # incident_digest's 100 are prefixes of the detail, which leads and is never cut.
 RECORD_MAX = 7900
 
+# The furthest ahead an `expected_stale` pause may end. The point of the end date is that a pause
+# expires on its own, and shape validation alone does not get that: `2027-01-10` mistyped one
+# character as `2927-01-10` is a well-formed date 900 years out, which would silence the lane for
+# the rest of the estate's life with no err and no second look. 90 days is 2.7x the longest gap the
+# operator has declared (2026-12-08..2027-01-10, 33 d, the house move). Priced against the typo
+# class it is for: the 34 single-digit slips of the live value's YEAR or MONTH that land in the
+# future reach 63..2556729 days out, and this bound refuses 33 of them — the one it admits is
+# 01->02, at 63 days, which is still a pause that expires. The 11 day-digit slips (33..52 d out)
+# all pass, correctly: they are not pauses with no end. See expected_stale().
+PAUSE_MAX_DAYS = 90
+
 # Estate services sit on 10.10.10.0/24, which `no_proxy` names in CIDR form. curl parses that and
 # goes direct; urllib.request.proxy_bypass does NOT parse CIDR, so a bare urlopen to an estate IP
 # is routed into the proxy at 10.10.10.2:3128 and answered 403 — which reads exactly like an auth
@@ -823,6 +834,11 @@ def expected_stale(lane, today):
     or malformed; a malformed one is an err from main() on every run, breach or not, and the lane
     raises as normal — a typo must not become a pause with no end, nor a pause that silently
     never took effect.
+
+    A WELL-FORMED date more than PAUSE_MAX_DAYS ahead is malformed too, and that is the only
+    spelling of "a pause with no end" the shape checks above cannot see: every slip that moves the
+    year or the month leaves a valid YYYY-MM-DD, so refusing only the unparseable ones lets a
+    one-character typo suppress the lane for centuries at no level at all.
     """
     es = lane.get("expected_stale")
     if es is None:
@@ -832,6 +848,9 @@ def expected_stale(lane, today):
     if not (isinstance(until, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", until)):
         raise ValueError(f"until {until!r} is not a YYYY-MM-DD date")
     end = date.fromisoformat(until)                 # ValueError on 2027-02-30
+    if (end - today).days > PAUSE_MAX_DAYS:
+        raise ValueError(f"until {until} is {(end - today).days} days ahead, over the "
+                         f"{PAUSE_MAX_DAYS}-day maximum for a declared pause")
     if not (isinstance(why, str) and why.strip()):
         raise ValueError(f"why {why!r} is empty")
     return ("active" if today <= end else "ended"), until, why.strip()
