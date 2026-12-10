@@ -135,8 +135,13 @@ for label, offset in [("one day over", check.PAUSE_MAX_DAYS + 1),
 
 # --- a pause on one lane of the pair must not hide the other.
 raised, errs, out = run([tg(), polar(expected_stale=pause())])
-case("paused polar + unpaused technogym: technogym raised alone, under its own name", raised,
-     [("technogym-cardio", "tg 345.0 h")])
+ALONE = (f" [raised alone: implying lane polar breached too but is paused until {day(30)} "
+         f"(expected_stale), so this is not technogym-cardio breaching by itself; to pause both, "
+         f"put the same expected_stale on this lane]")
+case("paused polar + unpaused technogym: technogym raised alone, under its own name, and its "
+     "detail says the pause is why", raised, [("technogym-cardio", "tg 345.0 h" + ALONE)])
+case("paused polar + unpaused technogym: the STALE line carries it too, and is not folded",
+     [l for l in out if l.startswith("STALE")], ["STALE  technogym-cardio: tg 345.0 h" + ALONE])
 case("paused polar + unpaused technogym: no err", errs, [])
 case("paused polar + unpaused technogym: summary",
      out[-1], "1 breach(es), 1 expected and not raised, across 2 lane(s)")
@@ -144,6 +149,21 @@ raised, errs, out = run([tg(expected_stale=pause()), polar()])
 case("unpaused polar + paused technogym: polar raised without `also covers`", raised,
      [("polar", "polar 344.0 h")])
 case("unpaused polar + paused technogym: no err", errs, [])
+
+# --- the suffix is only for an implier that BREACHED inside its pause in this run.
+raised, errs, out = run([tg(), polar(detail=None, expected_stale=pause())])
+case("paused polar that reads ok + technogym breaching: raised alone, no suffix", raised,
+     [("technogym-cardio", "tg 345.0 h")])
+raised, errs, out = run([tg(), polar(expected_stale=pause(-1))])
+case("ended pause on polar + technogym breaching: the normal fold, no `raised alone`", raised,
+     [("polar", f"polar 344.0 h [expected_stale ended {day(-1)}: {WHY}]"
+                f"; also covers lane technogym-cardio: tg 345.0 h")])
+raised, errs, out = run([tg(expected_stale=pause(-1)), polar(expected_stale=pause())])
+case("ended pause on technogym + paused polar: both suffixes, the ended one first", raised,
+     [("technogym-cardio", f"tg 345.0 h [expected_stale ended {day(-1)}: {WHY}]" + ALONE)])
+raised, errs, out = run([{"name": "a", "kind": "stub", "detail": "a stale"},
+                         polar(expected_stale=pause())])
+case("a lane with no implied_by beside a paused one: no suffix", raised, [("a", "a stale")])
 
 # --- a lane that is ok says nothing about its pause, live or ended.
 raised, errs, out = run([polar(detail=None, expected_stale=pause()),

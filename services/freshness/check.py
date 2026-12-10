@@ -789,7 +789,9 @@ def fold_implied(lanes, breached):
     measurements, so when the named lane has breached too, this one is not raised; its detail is
     appended to the implying lane's instead. If the named lane is ok, errored, of an unknown kind
     or absent, nothing is folded and the lane is raised as always — the fold only ever acts on two
-    breaches that already exist, so it cannot hide one.
+    breaches that already exist, so it cannot hide one. A named lane that breached inside an active
+    `expected_stale` pause is not in `breached` either, so it folds nothing: the pause is not
+    inherited, and main() says so in the detail of the lane raised alone (`[raised alone: ...]`).
 
     Returns (to_raise, folded): [(lane, detail)] to raise, and {folded lane name: lane it went to}.
     An `implied_by` naming no lane in the file is a typo that would otherwise disable the fold
@@ -869,6 +871,7 @@ def main():
     today = datetime.now(timezone.utc).date()
     breached = []                                   # (lane, detail), in file order
     expected = 0                                    # breached, inside a declared pause: not raised
+    paused = {}                                     # those lanes: name -> the pause's `until`
     for lane in lanes:
         try:
             pause, until, why = expected_stale(lane, today)
@@ -894,6 +897,7 @@ def main():
             # other lane is folded away under it.
             print(f"EXPECTED {lane['name']}: {detail}  [not raised until {until}: {why}]")
             expected += 1
+            paused[lane["name"]] = until
         elif detail:
             if pause == "ended":
                 detail += f" [expected_stale ended {until}: {why}]"
@@ -903,6 +907,16 @@ def main():
 
     # Raising waits until every lane has been checked: a fold needs to know whether the implying
     # lane breached, and that lane may come later in the file (polar does, after technogym-cardio).
+    # A pause is NOT inherited through implied_by: a lane whose implying lane breached inside a
+    # pause is raised alone, under its own name, where without the pause it would have been folded
+    # away. Its lane note reads a record under its name as "the implying lane did not breach", so
+    # the record has to carry the exception itself. In the detail, not the note: breach_message()
+    # never cuts the detail. Only when the implier really breached in this run (i-20261210-071131).
+    breached = [(lane, detail + (
+        f" [raised alone: implying lane {lane['implied_by']} breached too but is paused until "
+        f"{paused[lane['implied_by']]} (expected_stale), so this is not {lane['name']} breaching "
+        f"by itself; to pause both, put the same expected_stale on this lane]"
+        if lane.get("implied_by") in paused else "")) for lane, detail in breached]
     to_raise, folded = fold_implied(lanes, breached)
     for lane, detail in breached:
         into = folded.get(lane["name"])
