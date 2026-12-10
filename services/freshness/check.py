@@ -52,7 +52,14 @@ HOUR = 3600.0
 # fold's `; also covers lane ...`, `[expected_stale ended ...]`, `[raised alone: ...]`) is short
 # and of fixed width: no quoted free text, no instructions. Those live in the lane note and
 # lanes.json (i-20261210-141415).
+# SEPARATORS. ` | ` belongs to breach_message() alone: the FIRST ` | ` in a record is the
+# detail|note boundary, so no detail may contain it. `; ` is fold_implied's (`; also covers lane
+# ...`) and the item separator inside a clause. A check that reports more than one clause in one
+# detail joins them with DETAIL_SEP, which nothing else emits (i-20261210-191423: filename_period
+# joined its two clauses with ` | `, and a reader splitting statements-halifax's row on the first
+# one measured a 171-char detail where it was 319).
 RECORD_MAX = 7900
+DETAIL_SEP = " // "
 
 # The furthest ahead an `expected_stale` pause may end. The point of the end date is that a pause
 # expires on its own, and shape validation alone does not get that: `2027-01-10` mistyped one
@@ -219,16 +226,21 @@ def check_filename_period(lane, skips):
     holes = [f"{a_name} -> {b_name} ({(b - a) / HOUR / 24:.0f} d)"
              for (a, a_name), (b, b_name) in zip(periods, periods[1:]) if (b - a) / HOUR > limit]
     age = (time.time() - newest) / HOUR
+    # Holes FIRST, then the tip: the incident row serves the record's first 300 chars (see
+    # RECORD_MAX), and the hole is the clause a reader cannot get elsewhere, while "the archive
+    # stopped" is what the tip of every sibling lane says too. With the tip leading and a 71-char
+    # gloss on it, statements-halifax's detail was 319 chars behind a 31-char head and the row cut
+    # the whole hole report, on every record for 64 days (i-20261210-191423). The gloss now lives
+    # in the docstring only. Joined with DETAIL_SEP, never breach_message's ` | `.
     parts = []
-    if age > limit:
-        parts.append(f"newest covered period ends "
-                     f"{datetime.fromtimestamp(newest, timezone.utc).date()}, {age:.1f} h ago "
-                     f"(limit {limit} h) — {newest_in} of {len(paths)} file(s); that is what the "
-                     f"archive SAYS it covers, not when the files were written")
     if holes:
         parts.append(f"{len(holes)} interior gap(s) wider than the same {limit} h limit, each one "
                      f"at least one period the archive never filed: {'; '.join(holes)}")
-    return " | ".join(parts) or None
+    if age > limit:
+        parts.append(f"newest covered period ends "
+                     f"{datetime.fromtimestamp(newest, timezone.utc).date()}, {age:.1f} h ago "
+                     f"(limit {limit} h) — {newest_in} of {len(paths)} file(s)")
+    return DETAIL_SEP.join(parts) or None
 
 
 def check_jsonl_newest(lane, skips):
