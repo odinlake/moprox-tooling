@@ -54,7 +54,23 @@ def service():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
     creds = service_account.Credentials.from_service_account_file(KEYF, scopes=SCOPES, subject=SUBJECT)
+    refresh(creds)
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
+
+
+def refresh(creds, wait=1.0):
+    """Fetch the access token now, retrying ONCE. Google's token endpoint now and then refuses one
+    valid request with unauthorized_client (2026-11-26, 12-09, 12-10: the next run always worked),
+    which failed the unit when the lazy refresh inside the first .execute() raised it. A second
+    refusal is raised, so a real credential or delegation problem still fails the unit."""
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    try:
+        creds.refresh(Request())
+    except RefreshError as exc:
+        errlog.warn("calalert: token refresh refused, retrying once in %g s" % wait, exc)
+        time.sleep(wait)
+        creds.refresh(Request())
 
 
 def events(svc, t0, t1):

@@ -82,4 +82,46 @@ s = {"sent": {"old|2020-01-01T10:00:00+00:00": "x", ev("n", 60)["id"] + "|" + ev
 c.prune(s, NOW)
 check("prune drops old, keeps fresh", len(s["sent"]) == 1)
 
+# 5. token refresh: one refusal is retried, two fail the run. Stub google.auth so this needs no venv.
+class RefreshError(Exception):
+    pass
+
+
+for name in ("google", "google.auth", "google.auth.transport"):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules["google.auth.exceptions"] = types.SimpleNamespace(RefreshError=RefreshError)
+sys.modules["google.auth.transport.requests"] = types.SimpleNamespace(Request=lambda: "req")
+
+
+class Creds:
+    def __init__(self, failures, exc=RefreshError):
+        self.failures, self.exc, self.calls = failures, exc, 0
+
+    def refresh(self, request):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise self.exc("unauthorized_client: Client is unauthorized to retrieve access tokens")
+
+
+cr = Creds(0)
+c.refresh(cr, wait=0)
+check("refresh that works is called once", cr.calls == 1)
+cr = Creds(1)
+c.refresh(cr, wait=0)
+check("one refused refresh is retried and the run goes on", cr.calls == 2)
+cr = Creds(2)
+try:
+    c.refresh(cr, wait=0)
+    raised = False
+except RefreshError:
+    raised = True
+check("two refused refreshes still raise, after exactly one retry", raised and cr.calls == 2)
+cr = Creds(1, exc=ValueError)
+try:
+    c.refresh(cr, wait=0)
+    raised = False
+except ValueError:
+    raised = True
+check("other errors are not retried", raised and cr.calls == 1)
+
 print("ok: %d checks" % len(ok))
