@@ -44,8 +44,14 @@ HOUR = 3600.0
 # above them is superseded. The 100 is the price of what this repo cannot read: whether the
 # transport's bound is inclusive, and LOGVIEW_MAX_MSG (unset, so 8000 is live) being lowered a
 # little. Nothing else bounds the record below the transport — it reaches journald in one datagram,
-# whose ceiling on claude-dev is a 212992-byte sndbuf, and the incident list's 300-char slice and
-# incident_digest's 100 are prefixes of the detail, which leads and is never cut.
+# whose ceiling on claude-dev is a 212992-byte sndbuf.
+# The READERS cut lower, though, and from the record's first char: logview's incident row serves
+# the first 300 chars (server.py incidents(), `[:300]`) and incident_digest the first 100. The
+# detail leads the record and breach_message() never cuts it, but it is only served whole while
+# `lane <name> STALE: <detail>` stays under 300. So anything main() appends to a detail (the
+# fold's `; also covers lane ...`, `[expected_stale ended ...]`, `[raised alone: ...]`) is short
+# and of fixed width: no quoted free text, no instructions. Those live in the lane note and
+# lanes.json (i-20261210-141415).
 RECORD_MAX = 7900
 
 # The furthest ahead an `expected_stale` pause may end. The point of the end date is that a pause
@@ -716,9 +722,11 @@ def breach_message(lane, detail):
     Pure, so it can be tested without a journal. When the whole thing fits in RECORD_MAX chars it
     is emitted as it always was. When it does not, the NOTE is cut at the last whitespace that fits
     and the record ends with a marker saying how much of the note is shown and where all of it is;
-    the marker counts toward RECORD_MAX. The detail is never cut: it leads the record and is what
-    the incident list (first 300 chars) and incident_digest (first 100) show. So a detail that by
-    itself leaves no room for the marker gives a record over RECORD_MAX, with none of the note.
+    the marker counts toward RECORD_MAX. The detail is never cut HERE: it leads the record, and the
+    incident list serves the record's first 300 chars and incident_digest its first 100, so those
+    readers do cut a detail that runs past their bound (see RECORD_MAX; keep details short). A
+    detail that by itself leaves no room for the marker gives a record over RECORD_MAX, with none
+    of the note.
     """
     name = lane["name"]
     head = f"lane {name} STALE: {detail}"
@@ -900,7 +908,10 @@ def main():
             paused[lane["name"]] = until
         elif detail:
             if pause == "ended":
-                detail += f" [expected_stale ended {until}: {why}]"
+                # The date only, not the `why`: it is free text of any length (241 chars on
+                # polar) and would push the fold's `; also covers lane ...` past the incident
+                # row's 300-char cut. The why stays in lanes.json (i-20261210-141415).
+                detail += f" [expected_stale ended {until}]"
             breached.append((lane, detail))
         else:
             print(f"ok     {lane['name']}")
@@ -910,12 +921,14 @@ def main():
     # A pause is NOT inherited through implied_by: a lane whose implying lane breached inside a
     # pause is raised alone, under its own name, where without the pause it would have been folded
     # away. Its lane note reads a record under its name as "the implying lane did not breach", so
-    # the record has to carry the exception itself. In the detail, not the note: breach_message()
-    # never cuts the detail. Only when the implier really breached in this run (i-20261210-071131).
+    # the record has to carry the exception itself. In the detail, not the note, and only the
+    # diagnosis: the incident row serves the record's first 300 chars, so what to do about it is
+    # left to the lane note and lanes.json _doc (i-20261210-141415). The opening words are quoted
+    # there, keep them byte-identical. Only when the implier really breached in this run
+    # (i-20261210-071131).
     breached = [(lane, detail + (
         f" [raised alone: implying lane {lane['implied_by']} breached too but is paused until "
-        f"{paused[lane['implied_by']]} (expected_stale), so this is not {lane['name']} breaching "
-        f"by itself; to pause both, put the same expected_stale on this lane]"
+        f"{paused[lane['implied_by']]}]"
         if lane.get("implied_by") in paused else "")) for lane, detail in breached]
     to_raise, folded = fold_implied(lanes, breached)
     for lane, detail in breached:
