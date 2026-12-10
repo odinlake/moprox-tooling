@@ -45,13 +45,17 @@ HOUR = 3600.0
 # transport's bound is inclusive, and LOGVIEW_MAX_MSG (unset, so 8000 is live) being lowered a
 # little. Nothing else bounds the record below the transport — it reaches journald in one datagram,
 # whose ceiling on claude-dev is a 212992-byte sndbuf.
-# The READERS cut lower, though, and from the record's first char: logview's incident row serves
-# the first 300 chars (server.py incidents(), `[:300]`) and incident_digest the first 100. The
-# detail leads the record and breach_message() never cuts it, but it is only served whole while
-# `lane <name> STALE: <detail>` stays under 300. So anything main() appends to a detail (the
-# fold's `; also covers lane ...`, `[expected_stale ended ...]`, `[raised alone: ...]`) is short
-# and of fixed width: no quoted free text, no instructions. Those live in the lane note and
-# lanes.json (i-20261210-141415).
+# The READERS cut lower, though, and from the record's first char. logview's incident row serves a
+# lane-stale record's whole DETAIL: everything up to the first ` | `, capped at 1000 chars, and
+# when the detail is under 300, the first 300 chars of the record, so the start of the note too
+# (moprox-homelab services/logview/server.py _row_message(); i-20261210-201056). incident_triage
+# reads the first 600 chars of that row and incident_digest the first 100. So a detail no longer
+# has to fit 300, and it could not be held to it: its width is data (file names, file counts, the
+# interior gaps) plus what main() appends. Of those appends `[expected_stale ended D]` (34 chars)
+# and `[raised alone: ...]` are of fixed width, but the fold's `; also covers lane X: ...` is X's
+# WHOLE detail and is not. What still holds: the important clause goes first and a detail stays
+# short, for the digest's 100 and triage's 600, and nothing appended to a detail quotes free text
+# or instructions. Those live in the lane note and lanes.json (i-20261210-141415).
 # SEPARATORS. ` | ` belongs to breach_message() alone: the FIRST ` | ` in a record is the
 # detail|note boundary, so no detail may contain it. `; ` is fold_implied's (`; also covers lane
 # ...`) and the item separator inside a clause. A check that reports more than one clause in one
@@ -735,8 +739,9 @@ def breach_message(lane, detail):
     is emitted as it always was. When it does not, the NOTE is cut at the last whitespace that fits
     and the record ends with a marker saying how much of the note is shown and where all of it is;
     the marker counts toward RECORD_MAX. The detail is never cut HERE: it leads the record, and the
-    incident list serves the record's first 300 chars and incident_digest its first 100, so those
-    readers do cut a detail that runs past their bound (see RECORD_MAX; keep details short). A
+    incident list serves it whole up to the first ` | ` (cap 1000 chars), while incident_triage
+    reads 600 chars of that and incident_digest 100, so those two do cut a detail that runs past
+    their bound (see RECORD_MAX; keep the important clause first and details short). A
     detail that by itself leaves no room for the marker gives a record over RECORD_MAX, with none
     of the note.
     """
