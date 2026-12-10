@@ -1,4 +1,4 @@
-# Recycle the moprox BARD session weekly, Saturday 03:00. one=Tue, two=Wed, three=Thu, coach=Fri,
+# Recycle the moprox BARD session weekly, Saturday 03:00. dev=Tue, cook=Wed, coach=Fri,
 # bard=Sat, so only one registration rotates per day and no two sessions ever restart together.
 # Activates moprox-dev-cycle@bard.service.
 [Unit]

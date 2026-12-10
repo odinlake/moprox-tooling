@@ -15,19 +15,27 @@ raising old topics unprompted, and the operator wants agents on topic. Lookup, n
     topics --build --dry-run    show what would be summarised; calls no model, writes nothing
 
 WHAT COUNTS AS A CONVERSATION. Transcripts under ~/.claude/projects whose turns carry
-origin.kind == "human": the dev trio (cwd /home/mikael), coach, bard and Axis chats. Headless
+origin.kind == "human": the dev session (cwd /home/mikael), coach, bard, cook and Axis chats. Headless
 `claude -p` runs have no such turns and are skipped, so the ~40 scheduled runs a day never appear.
 
-SCOPE. Each row carries the scope of the conversation it came from: dev (the trio and Axis), coach,
-bard. A caller sees its own scope; dev callers and the operator's own shell see all of them. The
+SCOPE. Each row carries the scope of the conversation it came from: dev (the dev session and Axis),
+coach, bard, cook. A caller sees its own scope; dev, Axis and the operator's own shell see all. The
 caller is read from MOPROX_AGENT, which every unit sets (services/audit). This is a relevance
 filter between agents that share one box and one user, not an access control.
 
 STORE. ~/.local/share/moprox/threads/topics.jsonl, beside the thread archive and local-only for the
 same reason: it is derived from transcripts. One row per topic:
-    {"date", "scope", "session", "topic", "kw"}
-plus one {"done": true} row per (session, date) summarised, so a day that held nothing worth a line
-is not sent to the model again every night. Only finished days are built (date < today, local time).
+    {"date", "scope", "session", "key", "topic", "kw"}
+plus one {"done": true} row per key summarised, so a day that held nothing worth a line is not sent
+to the model again every night. Only finished days are built (date < today, local time).
+
+KEY, AND WHY IT IS NOT THE SESSION ID. A thread is forked into a new session id every week (the
+bridge recycle, sessions/dev-launch.sh) and whenever its remote name changes, and the fork's
+transcript repeats every earlier turn with its original timestamp. Keyed by session, each fork
+re-summarised the thread's whole past: the first backfill (2026-12-08) listed one bard request
+under five session ids. So a day is keyed by scope, date and the timestamp of its first human
+turn, which a fork preserves. When several transcripts hold the same key, the one with the most
+text for that day is summarised (a fork made mid-day continues the day; its parent does not).
 
 The summariser is `claude -p --model haiku` with no tools, on the Max subscription like every other
 estate agent. Its input is transcript text, so it gets no tools and its output is only ever parsed
@@ -54,6 +62,7 @@ SCOPES = {
     "-home-mikael-projects-private-data-agents-axis": "dev",
     "-home-mikael-projects-private-data-agents-coach": "coach",
     "-home-mikael-projects-private-data-agents-bard": "bard",
+    "-home-mikael-projects-private-data-agents-cook": "cook",
 }
 # Prompts the launcher types on the operator's behalf; they are not topics.
 NOT_A_TOPIC = ("This session just reconnected after a restart", "Your previous thread (",
@@ -88,8 +97,9 @@ def local_date(ts):
 
 
 def days_of(path):
-    """{date: text} for one transcript: each human turn with the start of the reply that followed."""
-    days = {}; cur = None; skips = errlog.Skips("topics.py: transcript lines of %s" % path.name); n = 0
+    """{date: (first_ts, text)} for one transcript: each human turn with the start of its reply.
+    first_ts is the timestamp of the day's first human turn, which identifies the day across forks."""
+    days = {}; first = {}; cur = None; skips = errlog.Skips("topics.py: transcript lines of %s" % path.name); n = 0
     for line in open(path, encoding="utf-8", errors="ignore"):
         n += 1
         try:
@@ -110,13 +120,14 @@ def days_of(path):
                 cur = local_date(d.get("timestamp") or "")
             except ValueError as e:
                 skips.add(e); continue
+            first.setdefault(cur, d["timestamp"])
             days.setdefault(cur, []).append(["OPERATOR: " + txt[:2000], ""])
         elif d.get("type") == "assistant" and cur:
             txt = text_of(m.get("content")).strip()
             if txt:
                 days[cur][-1][1] = txt[:REPLY_CHARS]      # the last text block is the answer
     skips.report(total=n)
-    return {day: "\n\n".join(q + ("\nAGENT: " + a if a else "") for q, a in turns)[:MAX_CHARS]
+    return {day: (first[day], "\n\n".join(q + ("\nAGENT: " + a if a else "") for q, a in turns)[:MAX_CHARS])
             for day, turns in days.items()}
 
 
@@ -161,17 +172,18 @@ def summarise(text):
 
 def build(dry=False, today=None):
     today = today or datetime.date.today().isoformat()
-    done = {(r["session"], r["date"]) for r in load()}
-    todo = []
+    done = {r.get("key") for r in load()}
+    best = {}                    # key -> (day, scope, session, text): the fullest copy of that day
     for proj, scope in SCOPES.items():
         for f in sorted(glob.glob(str(PROJECTS / proj / "*.jsonl"))):
             p = Path(f)
-            for day, text in sorted(days_of(p).items()):
-                if day < today and (p.stem, day) not in done:
-                    todo.append((day, scope, p.stem, text))
-    todo.sort()
+            for day, (first_ts, text) in days_of(p).items():
+                key = "%s|%s|%s" % (scope, day, first_ts)
+                if day < today and key not in done and len(text) > len(best.get(key, ("", "", "", ""))[3]):
+                    best[key] = (day, scope, p.stem, text)
+    todo = sorted(v + (k,) for k, v in best.items())
     made = failed = 0
-    for day, scope, sess, text in todo:
+    for day, scope, sess, text, key in todo:
         if dry:
             print("would summarise %s %s %s (%d chars)" % (day, scope, sess[:8], len(text))); continue
         try:
@@ -181,9 +193,9 @@ def build(dry=False, today=None):
             errlog.err("topics.py: summarising %s %s %s" % (day, scope, sess[:8]), e); continue
         with open(STORE, "a", encoding="utf-8") as fh:      # per day, so a later failure loses nothing
             for topic, kw in topics:
-                fh.write(json.dumps({"date": day, "scope": scope, "session": sess, "topic": topic, "kw": kw},
-                                    ensure_ascii=False) + "\n")
-            fh.write(json.dumps({"date": day, "scope": scope, "session": sess, "done": True}) + "\n")
+                fh.write(json.dumps({"date": day, "scope": scope, "session": sess, "key": key,
+                                     "topic": topic, "kw": kw}, ensure_ascii=False) + "\n")
+            fh.write(json.dumps({"date": day, "scope": scope, "session": sess, "key": key, "done": True}) + "\n")
         made += len(topics)
     print("topics: %d day(s) to summarise, %d topic(s) written, %d failed" % (len(todo), made, failed))
     if not dry:
@@ -205,7 +217,7 @@ def canary():
 def caller_scopes(agent):
     """Scopes this caller may list. None = all (dev callers, Axis, the operator's own shell)."""
     name = (agent or "").rsplit("@", 1)[-1].lower()
-    if name in ("coach", "bard"):
+    if name in ("coach", "bard", "cook"):
         return {name}
     if not agent or agent.startswith(("moprox-dev@", "moprox-axis")):
         return None
@@ -215,7 +227,7 @@ def caller_scopes(agent):
 def query(terms, days, scope, agent, today=None):
     allowed = caller_scopes(agent)
     if allowed is not None and not allowed:
-        print("topics: none for %s (only dev, coach and bard hold operator conversations)" % agent); return 0
+        print("topics: none for %s (only dev, coach, bard and cook hold operator conversations)" % agent); return 0
     if scope:
         if allowed is not None and scope not in allowed:
             print("topics: %s may only list its own scope" % agent); return 2

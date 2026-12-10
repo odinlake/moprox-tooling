@@ -1,6 +1,8 @@
-# Shared-memory protocol (moprox dev one/two/three)
+# Shared-memory protocol (MX DEV and the estate's other agents)
 
-The three `moprox dev` sessions share ONE memory dir. You are agent **`$AGENT_ID`** (`one`/`two`/`three`).
+The estate's agents share ONE memory dir. You are agent **`$AGENT_ID`** (`dev` for the dev session; until
+2026-12-10 there were three dev sessions, `one`/`two`/`three`, and facts tagged with those ids are the dev
+session's own earlier work).
 Follow this so the deterministic reconciler (`services/memory/reconcile.py`, runs every 10 min) and the
 steward can keep the shared memory clean, provenance-tagged, and bounded.
 
@@ -25,7 +27,7 @@ owns those. Just drop fact files + journal lines; the index is rebuilt from them
 from any concurrent-write race).
 
 ## At the start of each task (the "active read"):
-- Read **`CHANGES.md`** — what the other two sessions learned/changed recently. If something there
+- Read **`CHANGES.md`** — what other sessions and agents learned/changed recently. If something there
   affects your task, read that fact file before proceeding (don't make the operator re-explain it).
 - Track your own cursor: remember the latest `ts` you've already absorbed; only re-read newer lines.
 

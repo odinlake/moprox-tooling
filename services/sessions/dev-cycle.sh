@@ -9,7 +9,7 @@
 # flag that makes the launcher fork the thread into a NEW session id, which does rotate the registration.
 # Without this flag the weekly recycle would keep the thread but silently stop preventing zombies.
 set -euo pipefail
-i="${1:?usage: moprox-dev-cycle <one|two|three>}"
+i="${1:?usage: moprox-dev-cycle <dev|coach|bard|cook>}"
 L="/home/mikael/.local/state/moprox-dev/$i.log"
 F="/home/mikael/.local/state/moprox-dev/$i.fork"
 if [ -s "$L" ]; then
