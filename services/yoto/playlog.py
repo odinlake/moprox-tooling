@@ -81,6 +81,10 @@ def db():
     # row per change, written by sleepguard itself on every run.
     c.execute("create table if not exists guard_config (ts real primary key, start text, end text,"
               " deep_start text, deep_end text)")
+    # Which card each chapter title belongs to, as the Yoto library says (record_chapters). The
+    # fallback for chapters HA never names an album for; see _attribution.
+    c.execute("create table if not exists card_chapters (title text, album text, ts real,"
+              " primary key (title, album))")
     for t in ("rows", "yoto_config"):
         if "player" not in [r[1] for r in c.execute("pragma table_info(%s)" % t)]:
             c.execute("alter table %s add column player text" % t)
@@ -342,6 +346,16 @@ MUTE_BLIP = 3                 # the player itself reports volume 0 for 0.1-2 s a
                               # and start (MQTT events, 2026-10-14): a mute between tracks, not a person
 
 
+def record_chapters(pairs):
+    """Remember (chapter title, card title) pairs read from the Yoto library. Kept, never pruned, so
+    that history stays attributed after a card is retitled or deleted; the newest sighting wins."""
+    c = db()
+    with c:
+        c.executemany("insert or replace into card_chapters values (?,?,?)",
+                      [(t, a, time.time()) for t, a in pairs if t and a])
+    return len(pairs)
+
+
 def _blip(s, e, vol):
     return vol == 0 and e - s < MUTE_BLIP
 
@@ -353,14 +367,25 @@ def _attribution(c):
     card's name from its library, so a chapter played from one often arrives with no album at all
     (all the album-less Halvan chapters of 2026-10-03 and 10-10). The older "(shuffle)" twins carry
     their own name. Either way the chapter TITLE still says which playlist it is: map it through
-    every row where the album was a real one. Nothing to go on leaves the title as the card's name
-    (Yoto's own daily shows, e.g. "Wake with Jake", never report an album)."""
+    every row where the album was a real one.
+
+    Some cards NEVER arrive with an album: every one of the 102 "Alfons Åberg" rows from the card's
+    first play (2026-12-06) to 2026-12-10 has album NULL, so there was no real row to learn from and
+    the stats listed its 25 chapters as 25 cards (operator, 2026-12-10). For those the Yoto library
+    itself says which card holds the title (card_chapters, filled by the web server's sync). Rows
+    come first because they record what was actually played when two cards share a title.
+
+    Nothing to go on leaves the title as the card's name (Yoto's own daily shows, e.g. "Wake with
+    Jake", never report an album)."""
     seen = {}
     for title, album, n in c.execute("select title, album, count(*) from rows where title is not null"
                                      " and album is not null group by title, album"):
         if not album.endswith(SHUFFLE_SUFFIX):
             seen.setdefault(title, []).append((n, album))
     home = {t: max(v)[1] for t, v in seen.items()}
+    for title, album in c.execute("select title, album from card_chapters order by ts"):
+        if title not in seen and not album.endswith(SHUFFLE_SUFFIX):
+            home[title] = album                     # ordered by ts: the newest sighting wins
 
     def album_of(title, album):
         if album and not album.endswith(SHUFFLE_SUFFIX):
