@@ -153,6 +153,14 @@ def sync_playlog():
     except Exception as e:
         errlog.err("yoto-web: Yoto config snapshot", e)
     try:
+        # Chapter title -> card, for chapters HA never names an album for (playlog._attribution).
+        # Hourly: one request per playlist, and playlists change a few times a week at most.
+        cached("card_chapters", 3600, lambda: playlog.record_chapters(
+            [(ch["title"], pl["title"]) for card in library() for pl in [playlist(card["cardId"])]
+             for ch in pl["chapters"]]))
+    except Exception as e:
+        errlog.err("yoto-web: reading the library's chapter lists", e)
+    try:
         playlog.sync()
         _sync["error"] = None
     except Exception as e:
