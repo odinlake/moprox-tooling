@@ -1,5 +1,6 @@
 # A Claude Code remote-control session driven from the Claude app. Templated unit — instance %i names
-# the agent: one|two|three are the three shared-context dev sessions, coach is odinlake-ai-coach.
+# the agent: dev is the estate's one general dev session (three until 2026-12-10), coach is
+# odinlake-ai-coach, bard runs the Yoto, cook plans the household's food.
 # Everything agent-specific lives in moprox-dev-launch (session name, system prompt) and, for a
 # non-default working directory, a per-instance drop-in (see moprox-dev@coach.conf). The unit itself
 # is deliberately agent-agnostic so the gates and restart policy below exist in exactly one copy.
@@ -10,14 +11,14 @@
 #   an interactive trust prompt at startup, which wedges a headless `script` PTY before the relay connects.
 #   The settings-based bypass gives identical behaviour without the trust guard.
 # - Restart loop with exponential backoff: a wedged session self-heals, and
-#   `systemctl restart moprox-dev@two` RESUMES that session's thread — moprox-dev-launch records the
+#   `systemctl restart moprox-dev@dev` RESUMES that session's thread — moprox-dev-launch records the
 #   session id per instance and reattaches with --resume (see dev-launch.sh for why not --continue and
 #   why the id can't be pinned). For a deliberately FRESH session, clear the pointer first:
-#   `rm ~/.local/state/moprox-dev/two.session && systemctl restart moprox-dev@two`.
+#   `rm ~/.local/state/moprox-dev/dev.session && systemctl restart moprox-dev@dev`.
 #   Continuity across a reset still lives in the shared memory + git, see services/memory/.
 # - --remote-control needs a TTY, so `script` gives it a PTY (same trick as the old claude-remote.service).
-# - WorkingDirectory=/home/mikael so the three dev instances share ONE memory dir (the shared
-#   context). An agent that needs its own persona overrides this in its drop-in, which also moves
+# - WorkingDirectory=/home/mikael for the dev instance, whose project memory dir is the shared
+#   moprox-memory. An agent that needs its own persona overrides this in its drop-in, which also moves
 #   its transcripts to that path's project dir — moprox-dev-launch derives that, do not hardcode it.
 # - ExecStartPre boot-race guard: network-online.target only means interfaces are up, NOT that egress/DNS
 #   work. Without the gate the client starts before egress is ready, fails to register with the relay, and
@@ -35,9 +36,9 @@
 #
 # Install to /etc/systemd/system, then:
 #   systemctl daemon-reload
-#   systemctl enable --now moprox-dev@one moprox-dev@two moprox-dev@three moprox-dev@coach
+#   systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook
 [Unit]
-# systemd has no uppercasing specifier, so this cannot spell the remote name ("moprox dev ONE").
+# systemd has no uppercasing specifier, so this cannot spell the remote name ("MX DEV").
 # Rather than assert a name that is now wrong, it names the INSTANCE, which is lowercase by the
 # operator's rule anyway. The authoritative display name is RC_NAME in dev-launch.sh; check it with
 #   ps -eo args= | grep -o -- "--remote-control .*"
@@ -54,7 +55,7 @@ Environment=AGENT_ID=%i
 EnvironmentFile=-/home/mikael/.config/claude-dev/agent.env
 UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 WorkingDirectory=/home/mikael
-# Re-assert workspace trust before launch (flock-serialised across the three instances) so the headless
+# Re-assert workspace trust before launch (flock-serialised across the instances) so the headless
 # trust dialog never wedges a session — survives version-bump re-arming and clobbering by other sessions.
 ExecStartPre=/usr/bin/flock /home/mikael/.config/claude-dev/.trust.lock /usr/local/bin/moprox-ensure-folder-trust
 # Refuse to launch on an expired refresh token (fails open on anything unparseable). Local and instant, so
@@ -68,7 +69,7 @@ ExecStartPre=/bin/sh -c 'n=0; until curl -sS --max-time 5 -o /dev/null https://a
 # "Remote credentials fetch failed") only ever appears on-screen, and /dev/null hid it (CC #57715).
 ExecStartPre=/bin/mkdir -p /home/mikael/.local/state/moprox-dev
 # moprox-dev-launch decides resume-vs-fresh and owns the claude invocation, including the
-# --append-system-prompt that teaches THIS session (and only the three dev sessions) the shared-memory
+# --append-system-prompt that teaches the dev session (and only it) the shared-memory
 # protocol: who it is (%i) + journal-on-write + active-read. Scoped there, not in a home CLAUDE.md, so
 # the steward / other `claude -p` runs from $HOME don't inherit it. Full detail in PROTOCOL.md.
 # The prompt moved out of this unit because it now has to be built alongside the resume flags; keeping

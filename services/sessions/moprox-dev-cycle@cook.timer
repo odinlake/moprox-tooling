@@ -1,0 +1,12 @@
+# Recycle the MX COOK session weekly, Wednesday 03:00. dev=Tue, cook=Wed, coach=Fri, bard=Sat, so
+# only one registration rotates per day. Activates moprox-dev-cycle@cook.service.
+[Unit]
+Description=Weekly recycle of moprox COOK (Wed 03:00)
+
+[Timer]
+OnCalendar=Wed *-*-* 03:00:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

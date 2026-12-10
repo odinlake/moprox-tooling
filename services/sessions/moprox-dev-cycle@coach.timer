@@ -1,4 +1,4 @@
-# Recycle the moprox coach session weekly, Friday 03:00. one=Tue, two=Wed, three=Thu, coach=Fri, so
+# Recycle the moprox coach session weekly, Friday 03:00. dev=Tue, cook=Wed, coach=Fri, bard=Sat, so
 # only one registration rotates per day and no two sessions are ever restarting together.
 # Activates moprox-dev-cycle@coach.service.
 [Unit]

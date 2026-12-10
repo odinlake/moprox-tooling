@@ -74,15 +74,15 @@ def gate():
     days, when = describe(exp)
     if days > 0:
         return 0
-    # stderr -> journald, so `journalctl -u moprox-dev@one` explains the restart loop
+    # stderr -> journald, so `journalctl -u moprox-dev@dev` explains the restart loop
     print("moprox-creds-check: refresh token EXPIRED %s (%.1f days ago) — run /login on claude-dev; "
           "holding session start until credentials are refreshed" % (when, -days), file=sys.stderr)
     return 1
 
 
 DEV_REMEDY = ("Run `/login` on claude-dev, then "
-              "`sudo systemctl restart moprox-dev@one moprox-dev@two moprox-dev@three`.\n"
-              "Left alone, the next boot after expiry wedges all three sessions at \"Not logged in\".")
+              "`sudo systemctl restart 'moprox-dev@*'`.\n"
+              "Left alone, the next boot after expiry wedges every session at \"Not logged in\".")
 
 
 def forward_dir():

@@ -383,13 +383,14 @@ class T(unittest.TestCase):
         self.assertIn("coach", p.stderr)
 
     def test_dev_session_instance_ids_are_agent_ids(self):
-        """one|two|three have no agents/ directory: moprox-dev@.service exports them as %i."""
+        """A moprox-dev@ instance id is an agent id whether or not agents/ has a directory for it:
+        the unit exports it as %i. (one|two|three were retired on 2026-12-10; dev and cook remain.)"""
         if not (Path.home() / "projects/private-data/agents/coach").is_dir():
             self.skipTest("no agent registry on this host")
-        for inst in ("one", "two", "three"):
+        for inst in ("dev", "cook", "bard"):
             p = self.run_cli("--kg", "73.4", "--time", "morning", "--agent", inst)
             self.assertEqual(p.returncode, 0, (inst, p.stderr))
-        self.assertEqual([r["agent"] for r in self.rows()], ["one", "two", "three"])
+        self.assertEqual([r["agent"] for r in self.rows()], ["dev", "cook", "bard"])
 
     def test_refusals_write_nothing(self):
         for args in (["--kg", "73.4", "--date", "2026-12-01"],                # past date, no --time

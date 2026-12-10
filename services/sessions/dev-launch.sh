@@ -1,5 +1,5 @@
 #!/bin/bash
-# moprox-dev-launch <one|two|three|coach> — pick resume-vs-fresh, then run a Claude Code
+# moprox-dev-launch <dev|coach|bard|cook> — pick resume-vs-fresh, then run a Claude Code
 # remote-control session.
 #
 # WHY THIS EXISTS
@@ -25,9 +25,9 @@
 #   that — resume PRESERVES the session id, so the recorded pointer stays valid indefinitely.
 #
 # WHY NOT `--continue`
-#   All three instances run with WorkingDirectory=/home/mikael, so they share ONE project transcript dir.
-#   `-c/--continue` takes the most-recently-active conversation in the cwd, which is whichever sibling
-#   spoke last — restarting `two` would silently hijack `three`'s thread. The pointer must be per-agent.
+#   `-c/--continue` takes the most-recently-active conversation in the cwd. /home/mikael is shared with
+#   every `claude -p` run from $HOME, and the agent dirs with their agents' one-shot runs, so it would
+#   resume whichever of those spoke last. The pointer must be per-agent.
 #
 # FAILURE POSTURE (same as the unit's ExecStartPre gates: never be the reason a session can't start)
 #   Every check falls back to a FRESH session rather than blocking. A resume that dies within
@@ -35,7 +35,7 @@
 #   restart instead of pinning the instance in a restart loop.
 set -u
 
-ID="${1:?usage: moprox-dev-launch <one|two|three|coach>}"
+ID="${1:?usage: moprox-dev-launch <dev|coach|bard|cook>}"
 
 CLAUDE="${MOPROX_DEV_CLAUDE:-/home/mikael/.local/bin/claude}"
 # Overridable for the same reason as $CLAUDE below: so the tests can exercise this script
@@ -128,20 +128,19 @@ fi
 # The only per-agent part of this script. Everything above and below is shared, which is the point:
 # the resume/fork/fallback machinery was expensive to get right and must not exist in two copies.
 #
-# The dev trio share one working directory, one context and the memory protocol. coach is a
-# different agent: it runs in its own directory so that its persona, physiology reference and
-# durable notebook auto-load from the CLAUDE.md there, and it needs none of the fact-store protocol
-# because it maintains its own notebook instead.
+# dev is the estate's one general dev session, in /home/mikael with the shared memory protocol. Until
+# 2026-12-10 there were three of them (one|two|three, "MX dev ONE/TWO/THREE"); the operator
+# consolidated them into this one, which carried on dev one's thread. coach, bard and cook are
+# different agents: each runs in its own directory so that its persona and notebook auto-load from
+# the CLAUDE.md there.
 case "$ID" in
-  one|two|three)
+  dev)
     # Remote-session display names (operator, 2026-09-26): agent names stay lowercase everywhere
-    # else, but the REMOTE name uppercases the DISTINGUISHING token -- "moprox dev ONE", and for a
-    # single-instance agent the role itself, "moprox COACH", "moprox BARD". For the trio the
-    # distinguishing part is the instance, not the word "dev", so only the instance is raised.
+    # else, but the REMOTE name uppercases the role: "MX DEV", "MX COACH", "MX BARD", "MX COOK".
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
-    # lowercase agent ids keep "moprox"/"one"; a rename forks the thread on the next start (below).
-    RC_NAME="MX dev ${ID^^}"
-    PROMPT="You are MX dev $ID (AGENT_ID=$ID), one of three Claude Code dev sessions that SHARE one memory dir at /home/mikael/projects/moprox-memory. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what the other two learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [$ID], and append one line to journals/$ID.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals."
+    # lowercase agent ids keep "moprox"; a rename forks the thread on the next start (below).
+    RC_NAME="MX DEV"
+    PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals."
     ;;
   coach)
     RC_NAME="MX COACH"
@@ -151,10 +150,14 @@ case "$ID" in
     RC_NAME="MX BARD"
     PROMPT="You are bard, running as a Claude Code session Mikael talks to from the Claude app. Your persona auto-loads from the CLAUDE.md in this directory and is binding: you run the Yoto player for Akiko (4) and Yuko (2), you are an entertainer rather than a carer, and nearly every request is one command you should simply DO and report in one line. Two things differ from your one-shot Telegram invocations. FIRST, this is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. SECOND, because you persist, anything you observed earlier in this thread may be hours stale: NEVER state what is playing, what the volume is, or what order a card is in from memory of an earlier turn. Run 'yoto nowplaying' in the same turn you say it. That matters more here than anywhere, because the device is shared with people who press its buttons, and 'card-play: OK' means the command was received, not that it did what you asked."
     ;;
+  cook)
+    RC_NAME="MX COOK"
+    PROMPT="You are cook, running as a Claude Code session Mikael talks to from the Claude app. Your persona and your notebook auto-load from the CLAUDE.md in this directory and are binding: you help him feed the household, above all food his children will actually eat, by finding and adapting recipes, tallying ingredients and keeping the shopping list. This is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. Your agent id is cook (AGENT_ID=cook is already exported). Because you persist, anything you saw earlier in this thread may be stale: run 'shopping list' in the same turn before you say what is on the shopping list or add to it. When a dish has been cooked and he tells you how it went, or he states a lasting preference, write it to cook-notebook.md in this directory in the same turn, so that it survives this thread."
+    ;;
   *)
     # Loud and non-zero: an unknown instance would otherwise register a nameless session against the
     # account's bridge pool, which is the one resource this whole design is careful with.
-    echo "moprox-dev-launch: unknown instance '$ID' (expected one|two|three|coach|bard)" >&2
+    echo "moprox-dev-launch: unknown instance '$ID' (expected dev|coach|bard|cook)" >&2
     exit 64
     ;;
 esac

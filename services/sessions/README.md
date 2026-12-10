@@ -5,12 +5,14 @@ sessions driven from the Claude app. Each runs in a restart loop with exponentia
 wedged session self-heals **without losing its thread** — restarts resume the conversation (see
 below); a fresh one is available on request.
 
-Four instances:
+Four instances (the three dev sessions `one` `two` `three` were consolidated into `dev` on
+2026-12-10, at the operator's request; `dev` carried on dev one's thread):
 
 | instance | appears as | working directory | what it is |
 |---|---|---|---|
-| `one` `two` `three` | MX dev ONE/TWO/THREE | `/home/mikael` | the shared-context dev sessions ([`../memory/`](../memory/)) |
+| `dev` | MX DEV | `/home/mikael` | the general dev session, on the shared memory ([`../memory/`](../memory/)) |
 | `coach` | MX COACH | `private-data/agents/coach` | odinlake-ai-coach, on Mikael's health and training |
+| `cook` | MX COOK | `private-data/agents/cook` | household food: recipes the children will eat, ingredient tallies, the shopping list |
 | `bard` | MX BARD | `private-data/agents/bard` | the kids' Yoto entertainer |
 
 **MX Axis Mundi** (`moprox-axis.service`, since 2026-11-02) is different: a `claude remote-control`
@@ -34,20 +36,24 @@ mkdir -p /etc/systemd/system/moprox-dev@coach.service.d
 install -m644 services/sessions/moprox-dev@coach.conf \
   /etc/systemd/system/moprox-dev@coach.service.d/override.conf
 systemctl daemon-reload
-systemctl enable --now moprox-dev@one moprox-dev@two moprox-dev@three moprox-dev@coach
-systemctl enable --now moprox-dev-cycle@one.timer moprox-dev-cycle@two.timer \
-  moprox-dev-cycle@three.timer moprox-dev-cycle@coach.timer
+mkdir -p /etc/systemd/system/moprox-dev@cook.service.d
+install -m644 services/sessions/moprox-dev@cook.conf \
+  /etc/systemd/system/moprox-dev@cook.service.d/override.conf
+systemctl daemon-reload
+systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook
+systemctl enable --now moprox-dev-cycle@dev.timer moprox-dev-cycle@cook.timer \
+  moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer
 systemctl enable --now moprox-creds-warn.timer
 ```
-They'll appear in the Claude app as **MX dev ONE/TWO/THREE**, **MX COACH** and **MX BARD**.
+They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD** and **MX COOK**.
 Naming rule (operator, 2026-09-26): agent names are lowercase everywhere else; the REMOTE name uppercases
-the distinguishing token, so the instance for the dev trio and the role itself for a single-instance agent. (Both helpers are required — the
+the role: MX DEV, MX COACH. (Both helpers are required — the
 unit's `ExecStartPre` calls them; see "Boot & trust robustness" below.)
 
 ## Restart keeps the thread; ask explicitly for a fresh one
 ```bash
-systemctl restart moprox-dev@two          # same thread, reattached
-rm ~/.local/state/moprox-dev/two.session && systemctl restart moprox-dev@two   # deliberately fresh
+systemctl restart moprox-dev@dev          # same thread, reattached
+rm ~/.local/state/moprox-dev/dev.session && systemctl restart moprox-dev@dev   # deliberately fresh
 ```
 `/usr/local/bin/moprox-dev-launch <id>` (from `dev-launch.sh`) sits between the unit and `claude`: it
 records the instance's session id in `~/.local/state/moprox-dev/<id>.session` and reattaches with
@@ -60,7 +66,7 @@ Verified on 2.1.220 — these are the three facts the design rests on:
 |---|---|
 | `--remote-control <name> --resume <id>` | **compose.** Resume is validated *before* bridge registration, so a stale id fails cheaply without clogging the registration pool |
 | `--session-id <uuid>` twice | **refused** (`Session ID … is already in use`) — an agent can't own one pinned UUID forever, hence the recorded pointer. `--resume` preserves the id, so the pointer stays valid indefinitely |
-| `-c/--continue` | **wrong tool here.** All three instances share `WorkingDirectory=/home/mikael` → one project transcript dir; `--continue` takes whichever *sibling* spoke last, so restarting `two` would hijack `three`'s thread |
+| `-c/--continue` | **wrong tool here.** Each working directory's project transcript dir is shared with `claude -p` one-shots run there; `--continue` takes whichever spoke last |
 
 **A plain `--resume` reattaches to the SAME bridge registration** — measured, not assumed: across a
 restart the transcript keeps one unchanged `bridgeSessionId` with `lastSequenceNum` advancing 0 → 6, and
@@ -189,9 +195,9 @@ Human check any time: `moprox-creds-check --status`.
   sessions to diagnose — each dead one re-clogs the account's registration pool.
 
 ## Weekly recycle (zombie-bridge prevention)
-`moprox-dev-cycle@{one,two,three}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
-<id>`, one weekday each at 03:00 ±10m (one=Tue, two=Wed, three=Thu). Staggered so **only one session
-recycles at a time** — never all three down together. Each run now also drops the `.fork` flag, so it
+`moprox-dev-cycle@{dev,cook,coach,bard}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
+<id>`, one weekday each at 03:00 ±10m (dev=Tue, cook=Wed, coach=Fri, bard=Sat). Staggered so **only one session
+recycles at a time**. Each run now also drops the `.fork` flag, so it
 rotates the bridge registration **without** costing the thread; it is no longer a weekly context reset.
 Each run archives the session's PTY log dated (keeps ~2 weeks) then restarts the instance, so a
 registration never lives long enough to zombie. **Prevention only** — it cannot cure a formed zombie.

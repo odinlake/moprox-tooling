@@ -1,8 +1,9 @@
-# Shared agent memory (moprox dev one/two/three)
+# Shared agent memory (MX DEV and the estate's other agents)
 
-The three [`moprox dev`](../sessions/) sessions share **one** memory dir
-(`~/projects/moprox-memory/`). This gives them shared context (so you don't re-explain
-what another built) while letting you work three projects in parallel. The design follows current
+The [`moprox dev`](../sessions/) session and the estate's other agents share **one** memory dir
+(`~/projects/moprox-memory/`), so one does not have to be told what another built. It was designed
+for three parallel dev sessions (`one`/`two`/`three`), consolidated into the single `dev` on
+2026-12-10; their ids remain as provenance on older facts. The design follows current
 (2026) agent-memory practice — OS-style tiering, a scoped blackboard, background reconciliation, and
 provenance — adapted to Claude Code's file memory and kept deliberately simple (no vector DB, no
 external service, no per-write LLM pass).
@@ -33,7 +34,7 @@ external service, no per-write LLM pass).
    file's mtime, so it changes only when someone curates. That protects prompt-caching and
    attention. We optimise for *quiet diffs*, not just size.
 3. **Provenance never collapses.** `agents:` lists only grow; merges keep every origin. The index
-   shows who learned each fact (`①②③`).
+   shows who learned each fact (`①②③` for the former dev trio, `ⓓ` for dev).
 4. **Reconcile in the background, never silently delete.** Conflicts are flagged for the steward, not
    auto-resolved; superseded/expired facts are *archived*, not deleted. (The field's trend — e.g.
    Mem0 v3 dropping its per-write LLM pass — is away from silent rewrites; this matches it.)

@@ -24,7 +24,7 @@ def test_days_of_keeps_only_human_turns(tmp_path):
     ]) + "\n")
     days = t.days_of(p)
     assert list(days) == ["2026-12-01"]
-    assert days["2026-12-01"] == "OPERATOR: Find my start date\nAGENT: 8 Sep 2025"
+    assert days["2026-12-01"] == ("2026-12-01T11:50:00Z", "OPERATOR: Find my start date\nAGENT: 8 Sep 2025")
 
 
 def test_parse_takes_the_array_and_refuses_prose():
@@ -41,7 +41,8 @@ def test_parse_takes_the_array_and_refuses_prose():
 
 def test_caller_scopes():
     assert t.caller_scopes("") is None                      # the operator's own shell
-    assert t.caller_scopes("moprox-dev@one") is None
+    assert t.caller_scopes("moprox-dev@dev") is None
+    assert t.caller_scopes("moprox-dev@cook") == {"cook"}
     assert t.caller_scopes("moprox-axis") is None
     assert t.caller_scopes("moprox-dev@coach") == {"coach"}
     assert t.caller_scopes("moprox-dev@bard") == {"bard"}
@@ -62,7 +63,7 @@ def store(tmp_path, monkeypatch):
 def test_query_scope_window_and_terms(tmp_path, monkeypatch, capsys):
     store(tmp_path, monkeypatch)
     today = datetime.date(2026, 12, 8)
-    assert t.query([], 14, None, "moprox-dev@one", today) == 0
+    assert t.query([], 14, None, "moprox-dev@dev", today) == 0
     out = capsys.readouterr().out
     assert "2 topic(s) in the last 14 days" in out and "Knee pain" in out and "Old sewer" not in out
 
@@ -70,7 +71,7 @@ def test_query_scope_window_and_terms(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "1 topic(s)" in out and "Knee pain" in out and "Sewer" not in out
 
-    t.query(["sewer"], 14, None, "moprox-dev@one", today)          # terms search any age, kw included
+    t.query(["sewer"], 14, None, "moprox-dev@dev", today)          # terms search any age, kw included
     out = capsys.readouterr().out
     assert "2 topic(s) matching: sewer" in out and "Old sewer survey" in out
     t.query(["ELLIE", "sewer"], 14, None, "", today)
@@ -91,14 +92,16 @@ def test_build_skips_done_days_and_today(tmp_path, monkeypatch, capsys):
     ]) + "\n")
     monkeypatch.setattr(t, "PROJECTS", tmp_path / "projects")
     monkeypatch.setattr(t, "STORE", tmp_path / "topics.jsonl")
-    t.STORE.write_text(json.dumps({"date": "2026-12-06", "scope": "dev", "session": "sess1", "done": True}) + "\n")
+    t.STORE.write_text(json.dumps({"date": "2026-12-06", "scope": "dev", "session": "sess1", "done": True,
+                                   "key": "dev|2026-12-06|2026-12-06T10:00:00Z"}) + "\n")
     seen = []
     monkeypatch.setattr(t, "summarise", lambda text: seen.append(text) or [("A topic", "kw")])
     monkeypatch.setattr(t, "canary", lambda: None)
     assert t.build(today="2026-12-08") == 0
     assert seen == ["OPERATOR: yesterday question"]
     rows = [json.loads(l) for l in t.STORE.read_text().splitlines()]
-    assert rows[1] == {"date": "2026-12-07", "scope": "dev", "session": "sess1", "topic": "A topic", "kw": "kw"}
+    assert rows[1] == {"date": "2026-12-07", "scope": "dev", "session": "sess1", "topic": "A topic", "kw": "kw",
+                       "key": "dev|2026-12-07|2026-12-07T10:00:00Z"}
     assert rows[2]["done"] is True
     seen.clear()
     assert t.build(today="2026-12-08") == 0 and seen == []        # idempotent
@@ -114,3 +117,22 @@ def test_build_failure_writes_no_done_row(tmp_path, monkeypatch):
     monkeypatch.setattr(t, "canary", lambda: None)
     assert t.build(today="2026-12-08") == 1
     assert not t.STORE.exists()                                   # so tomorrow's run retries the day
+
+
+def test_a_fork_is_not_summarised_again_and_the_fuller_copy_wins(tmp_path, monkeypatch):
+    """The weekly recycle forks a thread into a new session id that repeats every earlier turn."""
+    proj = tmp_path / "projects" / "-home-mikael"; proj.mkdir(parents=True)
+    parent = [turn("user", "morning question", "2026-12-07T09:00:00Z")]
+    (proj / "parent.jsonl").write_text("\n".join(parent) + "\n")
+    (proj / "fork.jsonl").write_text("\n".join(parent + [turn("user", "evening question", "2026-12-07T19:00:00Z")]) + "\n")
+    monkeypatch.setattr(t, "PROJECTS", tmp_path / "projects")
+    monkeypatch.setattr(t, "STORE", tmp_path / "topics.jsonl")
+    seen = []
+    monkeypatch.setattr(t, "summarise", lambda text: seen.append(text) or [("A topic", "kw")])
+    monkeypatch.setattr(t, "canary", lambda: None)
+    assert t.build(today="2026-12-08") == 0
+    assert seen == ["OPERATOR: morning question\n\nOPERATOR: evening question"]
+    assert json.loads(t.STORE.read_text().splitlines()[0])["session"] == "fork"
+    (proj / "fork2.jsonl").write_text((proj / "fork.jsonl").read_text())      # next week's fork
+    seen.clear()
+    assert t.build(today="2026-12-09") == 0 and seen == []

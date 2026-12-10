@@ -54,10 +54,23 @@ ok "$(argv | grep -q 'yoto nowplaying' && echo 1 || echo 0)" "bard is told to re
 ok "$(argv | grep -q 'odinlake-ai-coach' && echo 0 || echo 1)" "and does not get the coach prompt"
 
 rm -rf "$tmp/state"
-rc=$(run one /home/mikael)
-ok "$(argv | grep -qx 'MX dev ONE' && echo 1 || echo 0)" "dev one registers as 'MX dev ONE'"
-ok "$(argv | grep -q 'AGENT_ID=one' && echo 1 || echo 0)" "dev one still gets the memory protocol"
+rc=$(run dev /home/mikael)
+ok "$(argv | grep -qx 'MX DEV' && echo 1 || echo 0)" "dev registers as 'MX DEV'"
+ok "$(argv | grep -q 'AGENT_ID=dev' && echo 1 || echo 0)" "dev gets the memory protocol under its own id"
+ok "$(argv | grep -q 'journals/dev.jsonl' && echo 1 || echo 0)" "...and journals as dev"
 ok "$(argv | grep -q 'odinlake-ai-coach' && echo 0 || echo 1)" "and not the coach prompt"
+
+rm -rf "$tmp/state"
+rc=$(run cook /home/mikael/projects/private-data/agents/cook)
+ok "$([ "$rc" = 0 ] && echo 1 || echo 0)" "cook launches (rc=$rc)"
+ok "$(argv | grep -qx 'MX COOK' && echo 1 || echo 0)" "cook registers as 'MX COOK'"
+ok "$(argv | grep -q 'shopping list' && echo 1 || echo 0)" "cook is told to re-read the shopping list, never recall it"
+ok "$(argv | grep -q 'PROTOCOL.md' && echo 0 || echo 1)" "and does not get the dev memory protocol"
+
+# The three dev instances were consolidated into `dev` on 2026-12-10. A leftover unit or timer for
+# one of them must fail loudly, not register a fourth session.
+rc=$(run two /home/mikael)
+ok "$([ "$rc" = 64 ] && echo 1 || echo 0)" "the retired instance 'two' exits 64 (rc=$rc)"
 
 rc=$(run nosuchagent /home/mikael)
 ok "$([ "$rc" = 64 ] && echo 1 || echo 0)" "an unknown instance exits 64 rather than registering (rc=$rc)"

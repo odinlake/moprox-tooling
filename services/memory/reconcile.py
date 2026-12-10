@@ -36,7 +36,9 @@ BUDGET_BYTES = int(os.environ.get("MEMORY_BUDGET", "16000"))  # ceiling on the a
 CONFLICT_DAYS = 2
 DRY = "--dry-run" in sys.argv
 TODAY = datetime.date.fromisoformat(os.environ["TODAY"]) if os.environ.get("TODAY") else None
-GLYPH = {"one": "①", "two": "②", "three": "③"}
+# one|two|three were the three dev sessions until 2026-12-10, when they were consolidated into `dev`.
+# Their glyphs stay: hundreds of facts and journal rows carry those ids as provenance.
+GLYPH = {"one": "①", "two": "②", "three": "③", "dev": "ⓓ"}
 TIER = {"high": 3, "normal": 2, "low": 1}
 
 def today():
