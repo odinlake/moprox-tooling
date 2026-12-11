@@ -101,5 +101,69 @@ with tempfile.TemporaryDirectory() as d:
     write(tmp, detailed=2, bare=0)
     case("below min_records, ceiling abstains", run(lane(tmp, max_fraction=0.10)), None)
 
+    # --- last_n: the newest N matching rows, not a trailing window (i-20261211-101241). The live
+    # shape: one row per day, `date` read as 00:00 UTC, 6 of the newest 10 satisfying. Under
+    # window_h 240 the verdict flips across a UTC midnight with no write to the file; under
+    # last_n 10 it cannot.
+    days = [("2026-12-01", 96), ("2026-12-02", 30), ("2026-12-03", 83), ("2026-12-04", 94),
+            ("2026-12-05", 94), ("2026-12-06", 66), ("2026-12-07", 13), ("2026-12-08", 12),
+            ("2026-12-09", 33), ("2026-12-10", 60)]
+    daily = Path(d) / "daily.jsonl"
+
+    def write_days(rows):
+        with open(daily, "w") as fh:
+            for dt, pts in rows:
+                fh.write(json.dumps({"date": dt, "hr_points": pts, "hr_span_h": 1.0}) + "\n")
+
+    def day_lane(**kw):
+        base = {"name": "t", "kind": "jsonl_fraction", "glob": str(daily), "field": "date",
+                "where": {"field": "hr_span_h", "notnull": True},
+                "predicate": {"field": "hr_points", "at_least": 40},
+                "min_fraction": 0.6, "min_records": 4}
+        base.update(kw)
+        return base
+
+    def at(iso, l):
+        real = time.time
+        time.time = lambda: check.parse_ts(iso)
+        try:
+            return run(l)
+        finally:
+            time.time = real
+
+    write_days(days)
+    before, after = "2026-12-10T23:03:47+00:00", "2026-12-11T00:03:17+00:00"
+    case("window_h: ok before midnight (6/10)", at(before, day_lane(window_h=240)), None)
+    case("window_h: STALE after midnight, same file",
+         (at(after, day_lane(window_h=240)) or "").split(" satisfy")[0],
+         "only 5/9 (56%) of matching records in the last 240 h")
+    case("last_n: ok before midnight", at(before, day_lane(last_n=10)), None)
+    case("last_n: ok after midnight, same file", at(after, day_lane(last_n=10)), None)
+    case("last_n: same verdict a year on", at("2027-12-11T00:00:00+00:00", day_lane(last_n=10)),
+         None)
+
+    # --- and it still breaches, on the newest N by STAMP: a backfilled old date appended at the
+    # end of the file does not displace a newer row, and a row failing `where` takes no slot.
+    write_days(days + [("2026-12-11", 5), ("2026-11-20", 99)])
+    with open(daily, "a") as fh:
+        fh.write(json.dumps({"date": "2026-12-12", "hr_points": 99, "hr_span_h": None}) + "\n")
+    case("last_n: breach names its scope", at(after, day_lane(last_n=10)),
+         "only 5/10 (50%) of the newest 10 matching records satisfy the predicate (floor 60%)")
+    case("last_n: fewer rows than N are all judged",
+         (at(after, day_lane(last_n=50, min_fraction=0.9)) or "").split(" of")[0],
+         "only 7/12 (58%)")
+    case("last_n: min_records still gates", at(after, day_lane(last_n=3)), None)
+
+    # --- both, neither, or a last_n that is not a whole number >= 1: raise, never judge.
+    for name, kw in (("both window_h and last_n", {"window_h": 240, "last_n": 10}),
+                     ("neither window_h nor last_n", {}),
+                     ("last_n 0", {"last_n": 0}), ("last_n 2.5", {"last_n": 2.5}),
+                     ("last_n true", {"last_n": True})):
+        try:
+            run(day_lane(**kw))
+            case(f"{name} raises", "returned", "ValueError")
+        except ValueError as exc:
+            case(f"{name} raises", "NOT being evaluated" in str(exc), True)
+
 print(f"{sum(results)}/{len(results)} ok")
 sys.exit(0 if all(results) else 1)

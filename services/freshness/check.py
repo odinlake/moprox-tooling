@@ -411,35 +411,59 @@ def check_jsonl_fraction(lane, skips):
     "degraded" is the ABSENCE of a pattern and nothing positive names it, so there is no floor to
     put a threshold on — plus saying what it means in the direction a reader expects.
 
+    WHICH records is one of two things, and a lane names exactly one. `window_h` takes those whose
+    stamp falls in the trailing hours: right for a stream with a real clock. `last_n` takes the
+    newest N records matching `where`, whenever they were written: right for a file with one row per
+    day, where the trailing-hours edge moves while the file does not. Lane ultrahuman-coverage
+    (field `date`, window_h 240) shed one row at each UTC midnight, and on 2026-12-11T00:03Z that
+    stepped 6/10 to 5/9 and ok to STALE with no write to the file in 12 h (i-20261211-101241,
+    moprox-memory/coverage-lane-verdict-set-by-midnight-window-edge). A `last_n` verdict changes
+    only when the file does. What it gives up is age: its N rows may be old, and saying so is the
+    job of a jsonl_newest lane on the same file. Naming both or neither raises.
+
     Neither bound present is a config error, not an empty lane: it would compute a fraction and
     compare it against nothing, i.e. print `ok` forever. It raises, for the reason _match raises.
     """
     if "min_fraction" not in lane and "max_fraction" not in lane:
         raise ValueError("a jsonl_fraction lane must set min_fraction (floor), max_fraction "
                          "(ceiling) or both — the lane is NOT being evaluated")
+    last_n = lane.get("last_n")
+    if ("window_h" in lane) == (last_n is not None):
+        raise ValueError("a jsonl_fraction lane must set exactly one of window_h (trailing hours) "
+                         "and last_n (newest N matching records) — the lane is NOT being evaluated")
+    if last_n is not None and (type(last_n) is not int or last_n < 1):
+        raise ValueError(f"last_n must be a whole number >= 1, not {last_n!r} — the lane is NOT "
+                         f"being evaluated")
     paths = expand(lane["glob"])
     if not paths:
         return f"no files match {lane['glob']}"
-    cutoff = time.time() - lane["window_h"] * HOUR
-    total = good = 0
+    cutoff = None if last_n is not None else time.time() - lane["window_h"] * HOUR
+    rows = []                           # (stamp, satisfies predicate), `where`-matching rows only
     for r in read_jsonl(paths, skips):
         t = parse_ts(r.get(lane["field"]))
-        if t is None or t < cutoff:
+        if t is None or (cutoff is not None and t < cutoff):
             continue
         if not _match(r, lane["where"]):
             continue
-        total += 1
-        good += bool(_match(r, lane["predicate"]))
+        rows.append((t, bool(_match(r, lane["predicate"]))))
+    if last_n is not None:
+        # By stamp, not file order: a backfill may append an old date. sorted() is stable, so rows
+        # sharing a stamp keep file order and the cut among them is the same on every run.
+        rows = sorted(rows, key=lambda x: x[0])[-last_n:]
+        scope = f"the newest {last_n} matching records"
+    else:
+        scope = f"matching records in the last {lane['window_h']} h"
+    total, good = len(rows), sum(g for _, g in rows)
     if total < lane.get("min_records", 1):
         return None                     # too little traffic to judge; not a breach
     frac = good / total
     floor, ceiling = lane.get("min_fraction"), lane.get("max_fraction")
     if floor is not None and frac < floor:
-        return (f"only {good}/{total} ({frac:.0%}) of matching records in the last "
-                f"{lane['window_h']} h satisfy the predicate (floor {floor:.0%})")
+        return (f"only {good}/{total} ({frac:.0%}) of {scope} satisfy the predicate "
+                f"(floor {floor:.0%})")
     if ceiling is not None and frac > ceiling:
-        return (f"{good}/{total} ({frac:.0%}) of matching records in the last "
-                f"{lane['window_h']} h satisfy the predicate, ABOVE the ceiling {ceiling:.0%}")
+        return (f"{good}/{total} ({frac:.0%}) of {scope} satisfy the predicate, "
+                f"ABOVE the ceiling {ceiling:.0%}")
     return None
 
 
