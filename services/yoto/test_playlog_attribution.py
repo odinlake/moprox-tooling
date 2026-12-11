@@ -38,6 +38,19 @@ def test_the_newest_library_sighting_wins():
     assert playlog._attribution(c)("T", None) == "New name"
 
 
+def test_a_shuffle_twins_own_name_beats_the_library():
+    c = conn()
+    c.execute("insert into rows values (1,'playing','Kapitel 1','Halvan (shuffle)',NULL,5,NULL)")
+    c.execute("insert into card_chapters values ('Kapitel 1','Alfons Åberg',10)")
+    album_of = playlog._attribution(c)
+    assert album_of("Kapitel 1", "Halvan (shuffle)") == "Halvan"      # the row's evidence comes first
+    assert album_of("Kapitel 1", "Halvan") == "Halvan"
+    assert album_of("Kapitel 1", None) == "Alfons Åberg"              # album-less: the library still answers
+    c.execute("insert into rows values (2,'playing','Kapitel 1','Halvan: Här kommer…',NULL,5,NULL)")
+    album_of = playlog._attribution(c)                                # a real played album beats both
+    assert album_of("Kapitel 1", "Halvan (shuffle)") == "Halvan: Här kommer…"
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

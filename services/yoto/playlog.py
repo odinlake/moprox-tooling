@@ -383,17 +383,20 @@ def _attribution(c):
         if not album.endswith(SHUFFLE_SUFFIX):
             seen.setdefault(title, []).append((n, album))
     home = {t: max(v)[1] for t, v in seen.items()}
+    library = {}
     for title, album in c.execute("select title, album from card_chapters order by ts"):
         if title not in seen and not album.endswith(SHUFFLE_SUFFIX):
-            home[title] = album                     # ordered by ts: the newest sighting wins
+            library[title] = album                  # ordered by ts: the newest sighting wins
 
     def album_of(title, album):
         if album and not album.endswith(SHUFFLE_SUFFIX):
             return album
         if title in home:
             return home[title]
-        if album:
-            return album[:-len(SHUFFLE_SUFFIX)]
+        if album:                                   # a "(shuffle)" twin names its own card: that is
+            return album[:-len(SHUFFLE_SUFFIX)]     # the row's evidence, and it beats the library's
+        if title in library:                        # (another card may list the same chapter title)
+            return library[title]
         return title
     return album_of
 
