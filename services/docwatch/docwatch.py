@@ -30,12 +30,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.expanduser("~/docindex"))
 import pipeline                                   # extract/download/con — one source of truth
-from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import errlog
+import gsa                                        # the SA credential, one retry on a refused refresh
 
 KEYF = "/home/mikael/.config/claude-dev/google-sa.json"
 SUB = "mikael@odinlake.net"
@@ -201,7 +201,7 @@ _svc = None
 def drive():
     global _svc
     if _svc is None:
-        c = service_account.Credentials.from_service_account_file(KEYF, scopes=SCOPES, subject=SUB)
+        c = gsa.credentials(KEYF, SCOPES, SUB)
         _svc = build("drive", "v3", credentials=c, cache_discovery=False)
     return _svc
 

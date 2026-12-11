@@ -27,9 +27,9 @@ STALE_DAYS = 21                          # no collection at all this far ahead =
 
 
 def calendar():
-    from google.oauth2 import service_account
+    import gsa
     from googleapiclient.discovery import build
-    creds = service_account.Credentials.from_service_account_file(KEYF, scopes=SCOPES, subject=SUBJECT)
+    creds = gsa.credentials(KEYF, SCOPES, SUBJECT)
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
 

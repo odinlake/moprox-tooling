@@ -22,8 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import errlog  # noqa: E402  — no silent swallows; see services/lib/errlog.py
+import gsa     # noqa: E402  — the SA credential, one retry on a refused token refresh
 
-from google.oauth2 import service_account          # noqa: E402
 from googleapiclient.discovery import build        # noqa: E402
 from googleapiclient.http import MediaFileUpload   # noqa: E402
 
@@ -36,7 +36,7 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 
 
 def service():
-    creds = service_account.Credentials.from_service_account_file(KEY, scopes=SCOPES, subject=SUBJECT)
+    creds = gsa.credentials(KEY, SCOPES, SUBJECT)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 

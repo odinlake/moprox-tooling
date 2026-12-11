@@ -52,9 +52,9 @@ JSON = False
 
 
 def service():
-    from google.oauth2 import service_account
+    import gsa
     from googleapiclient.discovery import build
-    creds = service_account.Credentials.from_service_account_file(KEY, scopes=SCOPES, subject=SUBJECT)
+    creds = gsa.credentials(KEY, SCOPES, SUBJECT)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 

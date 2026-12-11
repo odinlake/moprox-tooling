@@ -67,9 +67,9 @@ KEEP_SEEN = datetime.timedelta(days=60)
 # ---------- Google ----------
 
 def _svc(api, ver, scopes):
-    from google.oauth2 import service_account
+    import gsa
     from googleapiclient.discovery import build
-    creds = service_account.Credentials.from_service_account_file(KEYF, scopes=scopes, subject=SUBJECT)
+    creds = gsa.credentials(KEYF, scopes, SUBJECT)
     return build(api, ver, credentials=creds, cache_discovery=False)
 
 
