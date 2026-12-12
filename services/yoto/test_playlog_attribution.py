@@ -51,6 +51,16 @@ def test_a_shuffle_twins_own_name_beats_the_library():
     assert album_of("Kapitel 1", "Halvan (shuffle)") == "Halvan: Här kommer…"
 
 
+def test_a_shuffle_twins_own_name_beats_another_cards_rows():
+    c = conn()
+    for ts in (1, 2, 3):                                              # the majority card for the title
+        c.execute("insert into rows values (?,'playing','Kapitel 1','Alfons Åberg',NULL,5,NULL)", (ts,))
+    c.execute("insert into rows values (4,'playing','Kapitel 1','Halvan (shuffle)',NULL,5,NULL)")
+    album_of = playlog._attribution(c)
+    assert album_of("Kapitel 1", "Halvan (shuffle)") == "Halvan"      # a DIFFERENT card: the row wins
+    assert album_of("Kapitel 1", None) == "Alfons Åberg"              # no own name: the rows answer
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
