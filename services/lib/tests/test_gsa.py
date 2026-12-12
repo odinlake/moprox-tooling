@@ -6,7 +6,7 @@
 The google modules are stubbed in sys.modules, so this needs no venv. Section 2 is the repo-wide
 guard: no shipped file builds a bare service-account credential.
 """
-import sys, types
+import re, sys, types
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[1]
@@ -97,10 +97,22 @@ except ValueError:
 check("other errors are not retried", raised and cr.calls == 1 and len(warned) == n)
 
 # 2. every shipped file that builds an SA credential goes through gsa
+#
+# Each axis below is a way to ship an unretried credential this guard could not see:
+#   - the walk root: components/ holds four timer-driven scripts of its own, outside services/.
+#   - the exemption: keyed on the BASENAME, any services/*/gsa.py was waved through.
+#   - the spelling: google-auth declares from_service_account_info beside _file, and its own
+#     auth.default() path builds the SA credential with the former, so the ambient spelling a
+#     consumer reaches for first was the one not matched. Credentials(signer, ...) is the fourth.
+# Dot-directories are skipped so a venv inside the checkout is not the repo's shipped code.
+SA = re.compile(r"from_service_account_(file|info)|google\.auth\.default\(|"
+                r"service_account\.Credentials\(")
 REPO = LIB.parents[1]
-bare = [str(p.relative_to(REPO)) for p in (REPO / "services").rglob("*.py")
-        if "from_service_account_file" in p.read_text(errors="replace")
-        and p.name not in ("gsa.py", "test_gsa.py")]
+EXEMPT = ("services/lib/gsa.py", "services/lib/tests/test_gsa.py")
+bare = sorted(rel for rel, p in ((str(p.relative_to(REPO)), p) for p in REPO.rglob("*.py"))
+              if rel not in EXEMPT
+              and not any(part.startswith(".") for part in Path(rel).parts)
+              and SA.search(p.read_text(errors="replace")))
 check("no file builds a bare service-account credential: %s" % bare, not bare)
 
 print("ok: %d checks" % len(ok))
