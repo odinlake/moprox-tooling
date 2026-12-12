@@ -360,6 +360,14 @@ def _blip(s, e, vol):
     return vol == 0 and e - s < MUTE_BLIP
 
 
+def _same_card(a, b):
+    """Do two album names name the same card? HA reports a "(shuffle)" twin under a shorter form of
+    the card's library name ("Halvan" for "Halvan: Här kommer…"), so one being a prefix of the other
+    is one card under two names, in either direction. Anything else is a different card."""
+    a, b = a.strip().casefold(), b.strip().casefold()
+    return a.startswith(b) or b.startswith(a)
+
+
 def _attribution(c):
     """A function (title, album) -> album that names the PLAYLIST a chapter belongs to.
 
@@ -376,7 +384,13 @@ def _attribution(c):
     come first because they record what was actually played when two cards share a title.
 
     Nothing to go on leaves the title as the card's name (Yoto's own daily shows, e.g. "Wake with
-    Jake", never report an album)."""
+    Jake", never report an album).
+
+    A "(shuffle)" twin's own name beats the OTHER rows' card too, not just the library's, whenever
+    those rows name a DIFFERENT card: the title map is a majority vote over cards that happen to
+    share a chapter title, and the row itself records which card was playing. Where they name the
+    same card under another form ("Halvan: Här kommer…" for a twin's "Halvan") the rows still win,
+    unchanged -- mapping a twin through them is how it gets the card's full name."""
     seen = {}
     for title, album, n in c.execute("select title, album, count(*) from rows where title is not null"
                                      " and album is not null group by title, album"):
@@ -391,10 +405,11 @@ def _attribution(c):
     def album_of(title, album):
         if album and not album.endswith(SHUFFLE_SUFFIX):
             return album
-        if title in home:
-            return home[title]
-        if album:                                   # a "(shuffle)" twin names its own card: that is
-            return album[:-len(SHUFFLE_SUFFIX)]     # the row's evidence, and it beats the library's
+        own = album[:-len(SHUFFLE_SUFFIX)] if album else None
+        if title in home and (own is None or _same_card(home[title], own)):
+            return home[title]                      # no evidence of its own, or the same card named
+        if own:                                     # better; else the twin names its own card: that
+            return own                              # is the row's evidence, and it beats both maps
         if title in library:                        # (another card may list the same chapter title)
             return library[title]
         return title
