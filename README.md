@@ -37,6 +37,21 @@ components/
 3. Install the systemd units (edit `User=` and the checkout path in each first), then
    `systemctl enable --now metrics-collect.timer metrics-backups.timer metrics-render.timer`.
 
+## Tests
+`python3 scripts/run-tests.py [path-prefix ...]` runs every tracked test file (`test_*.py`, and
+`*.sh` directly under a `tests/` directory) from the repo root, each in its own process, and prints
+one verdict per file: PASS, SKIP n, FAIL, EMPTY or EXCL. It needs only the stdlib (no pytest), calls
+no LLM and uses no network; exit 1 means something was FAIL or EMPTY. Two daily timers run it, both
+in `services/deploy/`: `tooling-tests.timer` on claude-dev (04:10 UTC, a fresh worktree of
+origin/main) and `tooling-tests-loop.timer` on claude-loop (06:20 UTC, `services/loop/tests` in the
+loop's checkout). A red run is a failed unit, so it shows up in the incident queue; read it with
+`journalctl -u tooling-tests.service`. To exclude a test, add its path and the reason (with the
+issue id) to `EXCLUDE` at the top of the script. First install on a host, once the commit is
+deployed there: `sudo install -m0644 services/deploy/tooling-tests.{service,timer}
+/etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now
+tooling-tests.timer` (on claude-loop the `tooling-tests-loop.*` pair); after that `tooling-pull`
+keeps the claude-dev unit files current.
+
 ## Design notes
 - **Read-only.** Everything here uses a `PVEAuditor` token — it can view, never change.
 - **Dependency-light.** The collector is pure Python stdlib (`urllib` + `sqlite3`); only the

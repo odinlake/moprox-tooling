@@ -1,0 +1,22 @@
+# Daily run of every tracked test file in moprox-tooling (scripts/run-tests.py; no LLM, no network
+# beyond the git fetch). claude-dev only. It tests a throwaway worktree of origin/main made from the
+# dev clone's object store, never the shared checkout's working tree (which drifts: 16 commits
+# behind on 2026-12-13) and never /opt (only tooling-pull writes there).
+# A red test is a FAILED UNIT on purpose: that is how it reaches the incident queue. The script
+# messages nobody.
+[Unit]
+Description=moprox-tooling daily test run (origin/main in a fresh worktree)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=mikael
+WorkingDirectory=/home/mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/mikael/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# No PrivateTmp: the worktree lives in /tmp, and any `git worktree prune` another session runs in
+# the dev clone would not see a private /tmp and would prune the worktree mid-run.
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/scripts/run-tests.py --fresh-worktree /home/mikael/projects/moprox-tooling
+# 39 files took 18 s on 2026-12-13; each file is capped at 120 s by the script.
+TimeoutStartSec=30min

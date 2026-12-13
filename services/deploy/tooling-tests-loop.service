@@ -1,0 +1,18 @@
+# Daily run of services/loop/tests on claude-loop, in the checkout the loop itself runs from
+# (scripts/run-tests.py; no LLM, no network). This is the only host where test_audit.py's sweep of
+# the live reply archive (~/.local/share/moprox/loop/analyst/objections) is not a SKIP: it was red
+# here from 2026-10-15 for two months with nobody told.
+# A red test is a FAILED UNIT on purpose: that is how it reaches the incident queue.
+[Unit]
+Description=moprox-tooling daily test run (services/loop/tests, loop checkout)
+[Service]
+Type=oneshot
+User=mikael
+WorkingDirectory=/home/mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/mikael/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# /tmp is a small tmpfs (RAM) on this guest; the tests' scratch must die with the run.
+PrivateTmp=yes
+ExecStart=/usr/bin/python3 /home/mikael/projects/moprox-tooling/scripts/run-tests.py services/loop/tests
+TimeoutStartSec=30min

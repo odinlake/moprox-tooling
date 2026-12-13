@@ -136,3 +136,36 @@ def test_a_fork_is_not_summarised_again_and_the_fuller_copy_wins(tmp_path, monke
     (proj / "fork2.jsonl").write_text((proj / "fork.jsonl").read_text())      # next week's fork
     seen.clear()
     assert t.build(today="2026-12-09") == 0 and seen == []
+
+
+if __name__ == "__main__":
+    # No pytest on the estate (scripts/run-tests.py runs this file as a script), so the three
+    # fixtures these tests ask for are supplied here: a fresh temp dir, setattr that is undone
+    # after the test, and captured stdout.
+    import contextlib, inspect, io, tempfile
+
+    class Monkeypatch:
+        def __init__(self): self.undo = []
+        def setattr(self, obj, name, value):
+            self.undo.append((obj, name, getattr(obj, name)))
+            setattr(obj, name, value)
+
+    class Capsys:
+        def __init__(self): self.buf = io.StringIO()
+        def readouterr(self):
+            out = self.buf.getvalue()
+            self.buf.seek(0); self.buf.truncate()
+            return type("Captured", (), {"out": out})()
+
+    for name, fn in list(globals().items()):
+        if not name.startswith("test_"):
+            continue
+        mp, cap = Monkeypatch(), Capsys()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(cap.buf):
+            have = {"tmp_path": Path(d), "monkeypatch": mp, "capsys": cap}
+            try:
+                fn(**{p: have[p] for p in inspect.signature(fn).parameters})
+            finally:
+                for obj, attr, old in reversed(mp.undo):
+                    setattr(obj, attr, old)
+        print("PASS", name)

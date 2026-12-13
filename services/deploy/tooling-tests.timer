@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily moprox-tooling test run
+
+[Timer]
+# Once a day in a quiet slot. "UTC" so the autumn clock change cannot skip or repeat it.
+OnCalendar=*-*-* 04:10 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

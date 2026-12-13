@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily moprox-tooling loop test run
+
+[Timer]
+# 06:20: the loop agents wake hourly from 07:00 (analyst on the hour, burndown near :30) and the
+# digest posts at 23:45, so nothing of the loop's is starting or running now.
+OnCalendar=*-*-* 06:20 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
