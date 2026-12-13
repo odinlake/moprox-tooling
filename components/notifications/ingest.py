@@ -7,6 +7,8 @@ Second-pass redaction mirrors the HA automation's deny-list (belt-and-braces).
 Dedupe key: (app, post_time). Commits to private-data when new lines land.
 """
 import fcntl, json, re, subprocess, sys, time
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/lib"))
@@ -17,6 +19,10 @@ DEST = Path.home() / "projects/private-data/notifications"
 REPO = DEST.parent
 # Same name private-data-sync.sh derives (`basename $REPO`-sync.lock), so the two actually pair.
 LOCK = f"{REPO.name}-sync.lock"
+# This box's own Syncthing: the REST address and API key live in its config (mode 600, mikael).
+ST_CONFIG = Path.home() / ".local/state/syncthing/config.xml"
+ST_FOLDER = "ha-notif"
+ST_TIMEOUT = 3
 
 DENY_PKGS = {
     "io.homeassistant.companion.android",
@@ -116,7 +122,8 @@ def src_state():
     Read BEFORE the ingest loop, so the fields describe what the program was handed.
 
     These three fields separate mirror states, NOT broken links: a quiet tablet and a stalled
-    Syncthing both leave `src_age_s` large, and distinguishing those still needs the HA side.
+    Syncthing both leave `src_age_s` large. link_state()'s three fields, printed after these, are
+    what tells those two apart.
     """
     try:
         st = SRC.stat()
@@ -126,8 +133,61 @@ def src_state():
     return f"src_lines={n} src_bytes={st.st_size} src_age_s={int(time.time() - st.st_mtime)}"
 
 
+def _st_get(base, key, path):
+    """One GET against the local Syncthing REST API. ProxyHandler({}) because the box has an ambient
+    http_proxy, and 127.0.0.1 must not be sent through it."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(base + path, headers={"X-API-Key": key})
+    with opener.open(req, timeout=ST_TIMEOUT) as r:
+        return json.load(r)
+
+
+def link_state():
+    """What this box's Syncthing says about the HA link and the ha-notif folder, as three fields.
+
+    Needs nothing from HA: the local Syncthing already knows what HA last announced it holds.
+
+        st_conn    1|0  the HA device (the folder's device that is not this box) is connected
+        st_need    needBytes: bytes HA has announced that this box has not pulled
+        st_global  globalBytes: size of the newest announced version of the folder
+
+    How to read them beside src_state()'s fields when `src_age_s` is large:
+
+    - st_conn=1, st_need=0 and st_global == src_bytes: HA's own copy ends where the mirror does, so
+      the break is ABOVE Syncthing -- the tablet or the HA automation. Those two still cannot be
+      told apart from here.
+    - st_need>0: HA has bytes this box has not pulled. The fault is the pull on claude-dev.
+    - st_conn=0: the link is down, and nothing can be said about what HA holds.
+
+    One caveat: st_global is what HA's Syncthing last ANNOUNCED, so an HA-side scanner that has
+    stopped looks exactly like a quiet tablet.
+
+    Never fails or holds up the ingest: any failure to read Syncthing (config unreadable, refused,
+    timeout, bad JSON, no HA device on the folder) is one warn naming the reason and `-` in all
+    three fields. The API key is sent in a header and is never part of a message: the exception
+    text of a failed GET carries the reason and not the request headers."""
+    try:
+        gui = ET.parse(ST_CONFIG).getroot().find("gui")
+        key, addr = gui.findtext("apikey"), gui.findtext("address")
+        if not key or not addr:
+            raise ValueError(f"no gui apikey/address in {ST_CONFIG}")
+        base = f"http://{addr}"
+        me = _st_get(base, key, "/rest/system/status")["myID"]
+        folder = _st_get(base, key, f"/rest/config/folders/{ST_FOLDER}")
+        peers = [d["deviceID"] for d in folder["devices"] if d["deviceID"] != me]
+        if len(peers) != 1:
+            raise ValueError(f"folder {ST_FOLDER} has {len(peers)} devices besides this box, want 1")
+        conn = _st_get(base, key, "/rest/system/connections")["connections"][peers[0]]["connected"]
+        status = _st_get(base, key, f"/rest/db/status?folder={ST_FOLDER}")
+        return (f"st_conn={1 if conn else 0} st_need={int(status['needBytes'])} "
+                f"st_global={int(status['globalBytes'])}")
+    except Exception as exc:
+        errlog.warn(f"ingest.py: Syncthing link state unreadable ({ST_FOLDER})", exc)
+        return "st_conn=- st_need=- st_global=-"
+
+
 def main():
-    src = src_state()
+    src = f"{src_state()} {link_state()}"
     if not SRC.exists():
         # Was a bare `sys.exit(0)`: the mirror vanishing was indistinguishable in the journal from
         # a run with nothing to do, because it did not even print an `added=` line. errlog exists
