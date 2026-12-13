@@ -210,7 +210,7 @@ check("a refutation followed by a trailing JSON note is not lost",
       objs[0][:110] if objs else "none")           # pre-b90d40d: read the note, returned None
 
 print("\n--- a verdict missing its last character is not a dead lens --------------")
-# Analyst cycle 603. Every parse death whose reply the archive kept (c440-check, c550-claim,
+# Analyst cycle 603. Every parse death whose reply the archive had kept by then (c440-check, c550-claim,
 # c571-claim, c601-check, c602-claim) is a COMPLETE refutation whose final `"` or `}` the skeptic
 # dropped; all five were recorded as "not audited on this lens — re-propose it unchanged", which is
 # the opposite of what happened. The exact shapes, verbatim from those replies:
@@ -243,6 +243,51 @@ except loop.LensFailed as exc:
     # the verdict's own fault is a missing colon; the prose brace's would be "property name"
     check("diagnostic points at the verdict, not the first brace in the prose",
           "':' delimiter" in str(exc), str(exc)[:90])
+
+print("\n--- bare quotes inside the defect; no fallback to an earlier object ------")
+# c681-claim and c1007-claim: complete, closed verdicts whose defect quotes something with
+# unescaped `"`. Synthetic shapes only — the real replies quote private data.
+BARE = '{"refuted": true, "defect": "the "x" is wrong."}'
+for label, raw, want in [
+    ("bare inner quotes", BARE, 'the "x" is wrong.'),
+    ("bare inner quotes, then a closing code fence", BARE + "\n```", 'the "x" is wrong.'),
+    ("bare inner quotes and a brace",
+     '{"refuted": true, "defect": "set {0,61} and "x" wrong."}', 'set {0,61} and "x" wrong.'),
+    ("properly escaped quotes are untouched",
+     '{"refuted": true, "defect": "a \\"b\\" c."}', 'a "b" c.'),
+]:
+    try:
+        v = loop._verdict("I read it.\n\n" + raw)
+        check(label, v == {"refuted": True, "defect": want}, repr(v)[:90])
+    except loop.LensFailed as exc:
+        check(label, False, str(exc)[:90])
+objs = with_run(lambda *a, **k: Done(0, envelope("I read it.\n\n" + BARE)))
+check("bare inner quotes: the refutation is published as an objection",
+      objs == ['[check] the "x" is wrong.', '[claim] the "x" is wrong.'],
+      objs[0][:80] if objs else "none")
+objs = with_run(lambda *a, **k: Done(0, envelope(
+    '{"refuted": false, "defect": "it "survives" fine."}')))
+check("bare quotes in a NON-refutation do not invent one", objs == [], f"{len(objs)} objection(s)")
+ECHO = 'Format {"refuted": false, "defect": ""} ok.\n'
+MIXED = '{"refuted": true, "defect": "a \\"b\\" and "c"."}'
+for label, raw in [
+    ("mixed escaping stays dead", MIXED),
+    ("mixed escaping after an echoed format is dead, NOT refuted=false", ECHO + MIXED),
+    ("a broken verdict after an echoed format is dead, NOT refuted=false",
+     ECHO + '{"refuted" true, "defect": "d"}'),
+]:
+    try:
+        v = loop._verdict(raw)
+        check(label, False, repr(v)[:90])
+    except loop.LensFailed as exc:
+        check(label, "not valid JSON" in str(exc), str(exc)[:90])
+v = loop._verdict(ECHO + BARE)
+check("an echoed format before a bare-quoted refutation reads the refutation",
+      v == {"refuted": True, "defect": 'the "x" is wrong.'}, repr(v)[:90])
+objs = with_run(lambda *a, **k: Done(0, envelope(ECHO + MIXED)))
+check("...and through refute(): both lenses block, nothing publishes",
+      len(objs) == 2 and all("LENS DID NOT COMPLETE" in o for o in objs),
+      objs[0][:110] if objs else "none")
 
 print("\n--- against the real archived dead-lens replies --------------------------")
 ARCHIVE = Path.home() / ".local/share/moprox/loop/analyst/objections"

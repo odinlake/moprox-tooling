@@ -562,11 +562,44 @@ def _closures(text):
     stripped = text.rstrip()
     if stripped.endswith("}"):
         # `{"refuted": true, "defect": "...sentence.}` — the closing quote was omitted, so the final
-        # brace is part of the string. Four of the five archived replies are this one.
+        # brace is part of the string. Four of the seven archived replies are this one.
         yield stripped[:-1].rstrip() + '"}'
     yield text + '"}'      # cut off inside the defect string
     yield text + "}"       # cut off after the closing quote (c571-claim)
     yield text + '"'
+
+
+# How a verdict opens, as the refuter prompt asks for it. _VERDICT_OPENS is the looser test: any
+# object whose first key is "refuted" is the skeptic's attempt at a verdict, parseable or not.
+_VERDICT_HEAD = re.compile(r'\{\s*"refuted"\s*:\s*(true|false)\s*,\s*"defect"\s*:\s*"')
+_VERDICT_TAIL = re.compile(r'"\s*\}[\s`]*\Z')
+_VERDICT_OPENS = re.compile(r'\{\s*"refuted"')
+
+
+def _requoted(cand):
+    """A COMPLETE verdict whose only fault is bare `"` inside the defect string, or None.
+
+    c681-claim and c1007-claim: `{"refuted": true, "defect": "` ... `."}` with four unescaped
+    quotes in the sentence (the skeptic quoting the claim's wording; in c1007 shell artefacts of
+    the form '"'"', and the object is followed by a closing code fence). json.loads dies at the
+    first of them with "Expecting ',' delimiter" and no closer appended by _closures can help,
+    because the fault is in the middle. Both were recorded as "re-propose it unchanged".
+
+    So take the defect as the text between the fixed head and the final `"}`. `refuted` is the
+    skeptic's own literal and the defect is their text verbatim. Deliberately narrow, and only
+    ever tried after the strict parse and the closers have failed for the same candidate:
+    - a payload containing a backslash is refused, because then some quotes are escaped and some
+      are not and there is no telling which `"` ends the string;
+    - a payload with no `"` is refused, because then bare quotes are not why it failed;
+    - the object must be closed (`"}` then only whitespace or backticks to the end of the reply).
+    """
+    m, t = _VERDICT_HEAD.match(cand), _VERDICT_TAIL.search(cand)
+    if not m or not t or t.start() < m.end():
+        return None
+    payload = cand[m.end():t.start()]
+    if "\\" in payload or '"' not in payload:
+        return None
+    return {"refuted": m.group(1) == "true", "defect": payload}
 
 
 def _verdict(out):
@@ -593,9 +626,9 @@ def _verdict(out):
 
     That is still not enough, because the remaining parse deaths are not the parser's fault and are
     not "no verdict" either: the skeptic writes the whole verdict and drops its last one or two
-    characters. All five dead-lens replies the archive holds (c440-check, c550-claim, c571-claim,
-    c601-check, c602-claim — replies are kept only since 97df320, so these are every parse death
-    that can be inspected) open the rightmost brace with `{"refuted": true, "defect": "` and carry a
+    characters. Five dead-lens replies the archive held in 2026-10 (c440-check, c550-claim,
+    c571-claim, c601-check, c602-claim — replies are kept only since 97df320, and these were then
+    every parse death that could be inspected) open the rightmost brace with `{"refuted": true, "defect": "` and carry a
     complete defect sentence ending in a full stop. Four omit the closing `"` before the final `}`,
     which leaves the `}` inside the string; one is cut off after the closing `"` with no `}`. Every
     one was recorded as "the claim was not audited on this lens ... re-propose it unchanged" — the
@@ -604,6 +637,18 @@ def _verdict(out):
     defect text published is the skeptic's own, and `refuted` is always read, never defaulted. The
     cost of being wrong is a defect sentence truncated mid-word, which is strictly better than a
     refutation thrown away and relabelled as an audit that never ran.
+
+    By 2026-12 the archive held seven replies, and the two new ones (c681-claim, c1007-claim) are a
+    third shape: a complete, closed verdict with bare `"` inside the defect. When strict parse and
+    closers have both failed for a candidate, _requoted reads that shape (see there for its limits).
+
+    And once a candidate that OPENS as a verdict (`{"refuted"`) has failed all three, the scan
+    stops: the lens is dead. It used to carry on leftwards and return any earlier object with a
+    "refuted" key, so a skeptic that echoed the reply format and then wrote an unparseable
+    refutation — `Format {"refuted": false, "defect": ""} ok.` followed by a verdict with mixed
+    escaping — was read as refuted=False and the claim published over it. A rightmost brace that
+    merely sits inside the defect sentence does not open with "refuted", so that case (b90d40d)
+    still scans on to the real verdict.
 
     The reported diagnostic is the RIGHTMOST candidate's error, preferring one that at least opens a
     "refuted" key. It used to be `last` after the loop, i.e. the LEFTMOST brace in the whole reply —
@@ -626,6 +671,11 @@ def _verdict(out):
             first = first if first is not None else failure
             if best is None and "refuted" in cand[:64]:
                 best = failure
+        v = _requoted(out[i:])
+        if v is not None:
+            return v
+        if _VERDICT_OPENS.match(out[i:]):
+            break       # the skeptic's verdict, unreadable: a dead lens, not a licence to look left
         i = out.rfind("{", 0, i)
     if first is None:
         raise LensFailed("returned no JSON verdict")
@@ -1865,8 +1915,9 @@ def death_defect(cyc, o):
     """The defect a dead lens's ARCHIVED REPLY carries, or "" if it carries none.
 
     A lens-death objection is synthetic: the harness wrote it because the skeptic produced no
-    parseable verdict. But for five of the deaths on the live archive the reply is on disk and does
-    parse now — a delivered refutation lost to a verdict missing its last character. So "this lens
+    parseable verdict. But for seven of the deaths on the live archive (2026-12) the reply is on
+    disk and does parse now — a delivered refutation lost to a verdict missing its last character
+    (five) or carrying bare quotes inside its defect (two, c681-claim and c1007-claim). So "this lens
     died" and "nobody refuted this claim" are NOT the same statement, and every rule that treats a
     death as an un-audited claim has to ask this question first. `ledger_digest.objection` asks it
     to rewrite the notice; `retire_answered` asks it to refuse to close a real refutation. Both read
@@ -2137,10 +2188,12 @@ def ledger_digest(led, budget=26000):
 
         A lens-death objection gets one further step. Its text says the claim "was not audited on
         this lens ... re-propose it unchanged", and for every death whose reply survives on disk that
-        is the opposite of the truth: all five archived replies (c440-check, c550-claim, c571-claim,
-        c601-check, c602-claim) are delivered refutations, `{"refuted": true}` with a named defect,
-        lost to a verdict missing its last character or two. _closures/d423a221 made that shape
-        parse, but only for deaths captured AFTER it landed — the five already in the archive keep
+        is the opposite of the truth: all seven archived replies (2026-12) are delivered refutations,
+        `{"refuted": true}` with a named defect. Five (c440-check, c550-claim, c571-claim,
+        c601-check, c602-claim) were lost to a verdict missing its last character or two, and two
+        (c681-claim, c1007-claim) to bare quotes inside the defect. _closures/d423a221 and
+        _requoted made those shapes
+        parse, but only for deaths captured AFTER they landed — the ones already in the archive keep
         their synthetic text and keep instructing the agent to re-propose a claim a skeptic had in
         fact refuted. So re-run _verdict over the reply here: the recovery is retroactive, it costs
         one read per death, and it needs no rewrite of the ledger. Nothing is invented — the defect
