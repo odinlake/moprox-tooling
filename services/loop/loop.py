@@ -1846,8 +1846,16 @@ def refresh_repos():
         d = HOME / rel
         if not (d / ".git").exists():
             continue
-        r = subprocess.run(["git", "pull", "-q", "--rebase"], cwd=str(d),
-                           capture_output=True, text=True, timeout=180)
+        try:
+            r = subprocess.run(["git", "pull", "-q", "--rebase"], cwd=str(d),
+                               capture_output=True, text=True, timeout=180)
+        except subprocess.TimeoutExpired as exc:
+            # run() has already killed git, and a rebase it had begun is left for the next pull to
+            # report. A hung pull costs this repo's freshness, not the cycle: uncaught, it took the
+            # whole 20:30 burndown wake with it on 2026-12-13 (i-20261213-204552).
+            err(f"refresh: `git pull --rebase` timed out after {exc.timeout:.0f} s in {rel} — "
+                "this cycle runs on a stale tree", exc)
+            continue
         if r.returncode != 0:
             err(f"refresh: `git pull --rebase` failed in {rel} — this cycle runs on a stale tree",
                 RuntimeError(_clip(r.stderr or r.stdout, 200)))
