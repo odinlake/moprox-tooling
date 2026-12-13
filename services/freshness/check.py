@@ -58,10 +58,15 @@ HOUR = 3600.0
 # or instructions. Those live in the lane note and lanes.json (i-20261210-141415).
 # SEPARATORS. ` | ` belongs to breach_message() alone: the FIRST ` | ` in a record is the
 # detail|note boundary, so no detail may contain it. `; ` is fold_implied's (`; also covers lane
-# ...`) and the item separator inside a clause. A check that reports more than one clause in one
+# ...`), the item separator inside a clause, and a fixed-prose rider on the clause before it
+# (json_newest's `; nothing has regenerated it`, json_stamp's `; the file's mtime is younger and
+# says nothing`) — wording that is byte-identical whatever the numbers are, so there is no second
+# measurement there for a reader to split off. A check that reports more than one clause in one
 # detail joins them with DETAIL_SEP, which nothing else emits (i-20261210-191423: filename_period
 # joined its two clauses with ` | `, and a reader splitting statements-halifax's row on the first
-# one measured a 171-char detail where it was 319).
+# one measured a 171-char detail where it was 319). The test for a clause is that it varies
+# independently of the clause before it: jsonl_newest's floor report and json_dir_newest's hollow
+# count both do, and both used `; ` until 2026-12-13.
 RECORD_MAX = 7900
 DETAIL_SEP = " // "
 
@@ -328,8 +333,11 @@ def _distinct_hours_breach(stamps, floor, max_age_h, newest):
             met = t
     last = (f"last met at {_iso(met)}, {(now - met) / HOUR:.1f} h ago" if met is not None
             else "never met in the archive")
+    # The floor report is a second clause, not a rider: `last` swaps between a timestamp and
+    # "never met in the archive" under an identical leading clause, so it joins with DETAIL_SEP.
     return (f"rows in only {have} distinct clock hour(s) of the last {max_age_h} h (floor "
-            f"{floor}) — newest {_iso(newest)}, {(now - newest) / HOUR:.1f} h ago; floor {last}")
+            f"{floor}) — newest {_iso(newest)}, {(now - newest) / HOUR:.1f} h ago"
+            f"{DETAIL_SEP}floor {last}")
 
 
 OPERATORS = ("equals", "matches", "notnull", "at_least", "nonempty")
@@ -570,10 +578,13 @@ def check_json_dir_newest(lane, skips):
     age = (time.time() - newest) / HOUR
     if age > lane["max_age_h"]:
         what = "newest record carrying data" if require else "newest record"
+        # The hollow count is a second clause — it survives when the age clause is dropped and
+        # varies on its own — so it joins with DETAIL_SEP, not `; `. See SEPARATORS.
+        hollow = f"{DETAIL_SEP}{read - kept} of {read} file(s) carry no data" if require else ""
         return (f"{what} is {age:.1f} h old (limit {lane['max_age_h']} h) — "
                 f"{os.path.basename(newest_in)} at "
                 f"{datetime.fromtimestamp(newest, timezone.utc).isoformat(timespec='seconds')}"
-                f"{f'; {read - kept} of {read} file(s) carry no data' if require else ''}")
+                f"{hollow}")
     return None
 
 
