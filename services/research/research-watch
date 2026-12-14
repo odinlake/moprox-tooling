@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The weekly research proposal (see research_watch.py). Resolves the script next to itself, so the
+# installed link runs the production tree (/opt).
+exec /usr/bin/python3 "$(dirname "$(readlink -f "$0")")/research_watch.py" "$@"

@@ -1,0 +1,7 @@
+[Unit]
+Description=Post the weekly research proposal (Monday morning)
+[Timer]
+OnCalendar=Mon *-*-* 07:10:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

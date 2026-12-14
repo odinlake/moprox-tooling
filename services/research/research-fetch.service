@@ -1,0 +1,13 @@
+# research-watch fetch. See services/research/research_watch.py.
+[Unit]
+Description=moprox research watch (fetch)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/mikael/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/research/research_watch.py fetch
+TimeoutStartSec=90min
