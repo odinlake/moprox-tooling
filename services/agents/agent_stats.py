@@ -72,6 +72,12 @@ def window(rows, secs, stmts, agents):
     return out
 
 def _icons(agents):
+    # A ledger name with no agent directory is an experiment, not a persona (`lessons`, 2026-12-14):
+    # no icon is expected, so say nothing and let the panel show the row without one. A directory
+    # that exists without icon.svg still warns. If agents/ itself is gone, nothing is exempt, and
+    # the exempt names stay out of total=, so losing every icon still reaches err.
+    if LEDGER_AGENTS.is_dir():
+        agents = [a for a in agents if a in AGENT_DIRS or (LEDGER_AGENTS / a).is_dir()]
     out = {}
     for a in agents:
         # The KEY is not the directory: `bard-curate` is the bard persona under a second set of
