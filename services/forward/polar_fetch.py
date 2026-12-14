@@ -19,10 +19,9 @@ from pathlib import Path
 # shared DEVELOPMENT checkout, so production ran /opt's polar_fetch against month-old dev copies of
 # tg/run/convo/analysis. When 0815073 added `import wattbike` the dev tree did not have it yet, and
 # every run failed for four hours (2026-09-25 15:20-19:30 BST) until someone happened to pull there.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agents"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "forward"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+TREE = [Path(__file__).resolve().parents[1] / d for d in ("agents", "forward", "training", "lib")]
+for _d in TREE:
+    sys.path.insert(0, str(_d))
 import errlog
 from arrival import stored_at   # the one arrival clock, shared with technogym_fetch (lib/arrival.py)
 # errlog stays OUTSIDE the guard below: it has no dependency of its own, and it is what reports a
@@ -43,6 +42,37 @@ from arrival import stored_at   # the one arrival clock, shared with technogym_f
 # Polar ingest completely. `raise` is kept, so the traceback and the non-zero exit are unchanged and
 # the unit-failed incident still fires — this only stops the sentence that explains it from being
 # filed below the level anything queries. Same idiom as godnattkvart.py and docwatch.py.
+#
+# The sentence names WHICH LAYER died, because that is the one thing the reader cannot get from the
+# traceback's own wording and it decides where they go next: a module of this repo is a bad commit
+# to revert, a third-party one is an install missing on this host. It used to say "an intra-tree
+# import failed" for both, which is false of exactly the case the paragraph above enumerates — and
+# live today on claude-loop, where `import tg` dies on telegramify_markdown (2 red files in
+# scripts/run-tests.py). In the tree = findable on the TREE dirs put on sys.path above.
+def _import_fault(exc):
+    """What to call the import that killed the fetcher: which LAYER the reader should go look at."""
+    if isinstance(exc, ImportError):      # the import did not RESOLVE, so `name` IS a module name
+        name = getattr(exc, "name", None) or ""
+        top = name.split(".")[0]
+        if not top:
+            return "an import failed"
+        if any((d / (top + ".py")).exists() or (d / top / "__init__.py").exists() for d in TREE):
+            return "intra-tree import %s failed" % name
+        return "third-party dependency %s is not installed on this host" % name
+    # Anything else reaching this `except Exception` means the module was FOUND and its own top
+    # level raised. Only ImportError's `name` is a module; NameError and AttributeError carry the
+    # missing SYMBOL in that same attribute (3.10+), so reading it here reported a typo in one of
+    # these seven files as a missing third-party package — wrong layer, and a sentence the shipped
+    # one got right. The layer is where the traceback actually ends instead.
+    tb, where = exc.__traceback__, ""
+    while tb is not None:
+        where, tb = tb.tb_frame.f_code.co_filename, tb.tb_next
+    for d in TREE:
+        if where.startswith(str(d) + os.sep):
+            return "intra-tree module %s failed while loading" % Path(where).stem
+    return "an import failed"
+
+
 try:
     from run import run_agent
     import strap_health          # is the chest-strap battery going? (see its docstring)
@@ -52,7 +82,7 @@ try:
     import convo
     from analysis import Athlete, analyse_safe
 except Exception as e:
-    errlog.err("polar_fetch: an intra-tree import failed — the fetcher cannot run at all", e)
+    errlog.err("polar_fetch: %s — the fetcher cannot run at all" % _import_fault(e), e)
     raise
 
 POLAR_ENV = Path.home() / ".config/claude-dev/polar.env"
