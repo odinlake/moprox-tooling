@@ -53,8 +53,8 @@ ISSUES_URL = "http://logview.lan:8016/api/issues?status=all&limit=2000"
 DAY = 86400
 WINDOW_D, UP_AT, HOLD_UP_D, HOLD_D = 7, 2, 7, 5
 WAKE_FROM_H, WAKE_TO_H = 7, 24          # loop@.timer fires hourly 07..23
-# A fix confined to services/loop/ or the agent's own persona directory is its own machinery being
-# repaired: real work, but not evidence that it found something about the estate (see credits()).
+# The description wording of a fact that answers an audit objection or withdraws a claim. Used by
+# landed() only (through the value _facts() returns); credits() does not look at it.
 ANSWER = re.compile(r"objections? (is|are) (CONCEDED|UPHELD|REFUTED)|\bWITHDRAWN\b")
 ISSUE_ID = re.compile(r"\bi-\d{8}-\d{6}\b")
 MIN_SLUG = 12                           # shorter slugs match ordinary words in a commit message
@@ -77,7 +77,12 @@ def conf(agent):
 
 
 def _facts(agent):
-    """slug -> True if creditable. Only facts this agent published, read from its journal."""
+    """slug -> False when the fact's description answers an audit objection or withdraws a claim
+    (ANSWER), else True. Only facts this agent published, read from its journal.
+
+    The value is read by landed() alone, to keep answers out of the Monday spot-check sample.
+    credits() tests membership only, on purpose: there the judge is the filter.
+    """
     out = {}
     jf = MEMORY / "journals" / f"{agent}.jsonl"
     skips = errlog.Skips(f"parsing {jf.name}")
@@ -168,6 +173,8 @@ def landed(agent, start, now, *, facts=None, commits=None, issues=None):
         return []
     pat = re.compile(r"(?<![a-z0-9-])(" + "|".join(map(re.escape, sorted(facts, key=len, reverse=True)))
                      + r")(?![a-z0-9-])")
+    # A fix confined to services/loop/ or the agent's own persona directory is its own machinery
+    # being repaired: real work, but not evidence that it found something about the estate.
     own = ("services/loop/", f"agents/{agent}/")
     raw = {}                                            # slug -> ts, earliest wins
     for ts, msg, paths in commits:
@@ -183,7 +190,12 @@ def landed(agent, start, now, *, facts=None, commits=None, issues=None):
 
 
 def credits(agent, start, now, *, facts=None, marks=None):
-    """[(ts, slug, by)] oldest first. The keyword arguments exist for the tests."""
+    """[(ts, slug, by)] oldest first. The keyword arguments exist for the tests.
+
+    An answer-fact (flag False in `facts`) is credited like any other fact when a judge keeps it:
+    the disputed claim was never published, so the answer is the finding's only published form,
+    and audit verdicts are not an input to the cadence.
+    """
     facts = _facts(agent) if facts is None else facts
     up, down = _marks() if marks is None else marks
     out, last_topic = [], {}

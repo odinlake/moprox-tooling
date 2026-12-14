@@ -29,6 +29,20 @@ got = c.credits("analyst", S, S + 10 * D, facts=facts, marks=(up2, {"netflix-boo
 assert [s for _, s, _ in got] == ["ultrahuman-night-rhr-echo", "ultrahuman-vo2-tracks-trailing-rhr"], got
 # nothing before the start date or after now counts
 assert c.credits("analyst", S + 5 * D, S + 10 * D, facts=facts, marks=(up, set())) == []
+# an answer-fact (flag False) is credited like any other when a judge keeps it: the flag is
+# information for landed() only, and audit verdicts are not an input to credits()
+up3 = dict(up); up3["fitbit-answer-to-an-objection"] = (S + 4 * D, "coach")
+got = c.credits("analyst", S, S + 10 * D, facts=facts, marks=(up3, set()))
+assert [s for _, s, _ in got] == ["ultrahuman-night-rhr-echo", "netflix-booked-as-transport",
+                                  "fitbit-answer-to-an-objection"], got
+
+# --- landed: information for the Monday sample; answers and own-machinery fixes stay out --------
+commits = [(S + D, "forward: fix per fitbit-answer-to-an-objection", ["services/forward/route.py"]),
+           (S + 2 * D, "finance: netflix-booked-as-transport", ["services/finance/book.py"]),
+           (S + 3 * D, "loop: wattbike-hub-holds-unpulled-rides", ["services/loop/loop.py",
+                                                                   "agents/analyst/CLAUDE.md"])]
+got = c.landed("analyst", S, S + 10 * D, facts=facts, commits=commits, issues={})
+assert got == [(S + 2 * D, "netflix-booked-as-transport")], got
 
 # --- the marks file: unknown writers and marks are refused, not honoured -----------------------
 tmp = Path(tempfile.mkdtemp(prefix="cadence-"))
