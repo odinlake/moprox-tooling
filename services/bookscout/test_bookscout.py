@@ -169,3 +169,32 @@ if __name__ == "__main__":
     for k, v in sorted(globals().items()):
         if k.startswith("test_") and callable(v):
             v(); print("ok", k)
+
+
+# --- the recommendations page store (recs.py) ---------------------------------------------------
+import tempfile as _tf
+import recs as _recs
+_recs.STORE = Path(_tf.mkdtemp(prefix="recs-")) / "recommendations.jsonl"
+assert _recs.add("The Wager", "David Grann", asin="B0TEST0001", why="naval history", ts=100) == "B0TEST0001"
+assert _recs.add("The Wager", "David Grann", asin="B0TEST0001") is None            # no duplicates
+assert _recs.add("A Paper-Only Book", "Some Author", ts=200) == "a-paper-only-book-some-author"
+live, gone = _recs.state()
+assert [r["title"] for r in live] == ["A Paper-Only Book", "The Wager"]            # newest first
+assert live[1]["link"] == "https://www.audible.co.uk/pd/B0TEST0001" and live[1]["link_label"] == "Audible"
+assert live[0]["link_label"] == "Amazon" and live[0]["link"].startswith("https://www.amazon.co.uk/s?") \
+    and "A+Paper-Only+Book+Some+Author" in live[0]["link"]
+_recs.mark("delete", "B0TEST0001")
+assert [r["title"] for r in _recs.state()[0]] == ["A Paper-Only Book"]
+assert [r["title"] for r in _recs.deleted()] == ["The Wager"]
+assert _recs.add("The Wager", "David Grann", asin="B0TEST0001") is None            # a rejected book stays rejected
+_recs.mark("restore", "B0TEST0001")
+assert len(_recs.state()[0]) == 2
+try:
+    _recs.mark("delete", "no-such-id"); raise AssertionError("deleted an unknown id")
+except KeyError:
+    pass
+pick = _recs.from_pick({"title": "T", "audible_title": "T: Unabridged", "author": "A", "asin": "B0X", "rating": 4.7,
+                        "runtime_min": 615, "interest_reason": "why", "sentiment_note": "a rave"},
+                       {"title": "Review", "url": "https://example.org/r"}, "listeners", "The Guardian")
+assert pick["title"] == "T: Unabridged" and pick["source"] == "The Guardian" and "listeners" in pick["note"]
+print("recs: ok")
