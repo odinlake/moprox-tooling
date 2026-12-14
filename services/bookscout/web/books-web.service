@@ -1,0 +1,19 @@
+[Unit]
+Description=books-web -- book recommendations (mo.lan/books)
+Documentation=https://github.com/odinlake/moprox-tooling/tree/main/services/bookscout/web
+Requires=booksweb-gate.service
+After=booksweb-gate.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=mikael
+Group=mikael
+WorkingDirectory=/home/mikael
+Environment=BOOKS_WEB_PORT=8037
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/bookscout/web/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

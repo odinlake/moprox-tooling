@@ -52,6 +52,7 @@ sys.path.insert(0, str(HERE.parents[1] / "lib"))
 sys.path.insert(0, str(HERE.parents[1] / "forward"))
 sys.path.insert(0, str(HERE.parents[1] / "agents"))
 import errlog  # noqa: E402
+import recs    # noqa: E402  the recommendations page (mo.lan/books)
 
 # Each source: its feed, which links in it are book pieces, and the webscout tool that reads the
 # article body. The Economist needs the logged-in `read`; the Guardian is open, so plain `fetch`.
@@ -513,6 +514,15 @@ def run_pass(days, dry, backfill=0):
     if picks and not dry:
         send("Reviewed lately and worth a listen:\n\n" +
              "\n\n".join(suggestion(p["book"], p["art"], p["tier"]) for p in picks))
+        for p in picks:
+            # The page at mo.lan/books. After the send, and never fatal to it: the Telegram post
+            # went out, so a failure here must not leave the book unrecorded as suggested.
+            try:
+                recs.add(**recs.from_pick(p["book"], p["art"], p["tier"],
+                                          LABEL.get(p["art"].get("source", "economist"), "The Economist")))
+            except Exception as e:
+                errlog.err("bookscout: could not add %r to the recommendations page"
+                           % p["book"].get("title"), e)
         st["suggested"] += [p["book"]["asin"] for p in picks]
         st["sent"] = (st.get("sent") or []) + [_now()] * len(picks)
         st["canary_since"] = _now()
@@ -583,7 +593,13 @@ def main():
     l = sub.add_parser("library"); l.add_argument("rx")
     sub.add_parser("profile")
     rc = sub.add_parser("recent"); rc.add_argument("n", nargs="?", type=int, default=15)
+    rm = sub.add_parser("recommend", help="put a book on the recommendations page (mo.lan/books)")
+    rm.add_argument("title"); rm.add_argument("author"); rm.add_argument("--asin")
+    rm.add_argument("--why", default=""); rm.add_argument("--by", default="hand")
     x = ap.parse_args()
+    if x.cmd == "recommend":
+        rid = recs.add(x.title, x.author, asin=x.asin, why=x.why, by=x.by)
+        return print("added %s" % rid if rid else "already recommended (or rejected) before")
     if x.cmd == "run":
         return run_pass(x.days, x.dry, x.backfill)
     if x.cmd == "table":

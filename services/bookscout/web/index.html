@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7ec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1712" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<title>Books</title>
+<style>
+:root { --bg:#fff7ec; --surface:#fff; --ink:#2a2118; --muted:#7a6c5d; --line:#eadcc8; --accent:#1f7aff; --danger:#c0392b;
+  --shadow:0 1px 2px rgba(60,40,10,.08),0 6px 18px rgba(60,40,10,.08); }
+@media (prefers-color-scheme: dark) { :root { --bg:#1b1712; --surface:#26211a; --ink:#f4ebdf; --muted:#b3a491; --line:#3a3228;
+  --accent:#4d95ff; --danger:#ff7a66; --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 18px rgba(0,0,0,.3); } }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+[hidden] { display:none !important; }
+html,body { margin:0; background:var(--bg); color:var(--ink); }
+body { font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; min-height:100dvh; }
+button { font:inherit; color:inherit; border:0; background:none; cursor:pointer; }
+header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:10px;
+  padding:calc(env(safe-area-inset-top) + 6px) 12px 6px; background:var(--bg); border-bottom:1px solid var(--line); }
+header h1 { flex:1; margin:0; font-size:19px; font-weight:800; }
+header .n { color:var(--muted); font-size:14px; }
+main { max-width:760px; margin:0 auto; padding:12px 12px calc(env(safe-area-inset-bottom) + 90px); }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow);
+  padding:14px 14px 10px; margin-bottom:12px; }
+.card h2 { margin:0; font-size:18px; line-height:1.25; }
+.by { color:var(--muted); margin-top:2px; }
+.why { margin:.6rem 0 0; }
+.note { margin:.4rem 0 0; color:var(--muted); font-size:15px; }
+.src { margin:.5rem 0 0; font-size:14px; color:var(--muted); }
+.src a { color:var(--muted); }
+.row { display:flex; align-items:center; gap:8px; margin-top:.7rem; }
+.go { display:inline-block; padding:8px 14px; border-radius:10px; background:var(--accent); color:#fff; font-weight:700; text-decoration:none; }
+.del { margin-left:auto; padding:8px 12px; border-radius:10px; color:var(--danger); font-weight:600; }
+.del:active,.go:active { opacity:.7; }
+.empty { color:var(--muted); text-align:center; padding:3rem 1rem; }
+#toast { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 18px); z-index:9;
+  background:var(--ink); color:var(--bg); border-radius:12px; padding:10px 14px; display:flex; gap:14px; align-items:center; box-shadow:var(--shadow); max-width:92vw; }
+#toast button { color:var(--bg); font-weight:800; text-decoration:underline; }
+.bwrap{position:relative;display:inline-flex}#bbtn{background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:.34rem .5rem;cursor:pointer;display:inline-flex;align-items:center}#bpop[hidden]{display:none}#bpop{position:absolute;left:0;top:calc(100% + 6px);background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:200px;padding:.3rem;box-shadow:0 8px 24px rgba(0,0,0,.15);z-index:99;display:flex;flex-direction:column}#bpop a{display:block;padding:.45rem .7rem;border-radius:7px;color:var(--ink);text-decoration:none;font-size:.92rem;white-space:nowrap}#bpop a.cur{font-weight:700}#bpop a:hover{background:rgba(128,128,128,.12)}
+</style>
+</head>
+<body>
+<header>
+  <div class="bwrap"><button id="bbtn" aria-label="Site menu"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button><nav id="bpop" hidden></nav></div>
+  <h1>Books</h1><span class="n" id="count"></span>
+</header>
+<main id="list"><p class="empty">Loading…</p></main>
+<div id="toast" hidden><span id="tmsg"></span><button id="undo">Undo</button></div>
+<script src="/menu.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function http(u) { return /^https?:\/\//.test(u || "") ? u : "#"; }
+  var books = [], timer = null;
+
+  function meta(b) {
+    var m = [];
+    if (b.runtime_min) m.push(Math.floor(b.runtime_min / 60) + " h " + ("0" + b.runtime_min % 60).slice(-2) + " m");
+    if (b.rating) m.push("★ " + b.rating);
+    if (b.ts) m.push(new Date(b.ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }));
+    return m.join(" · ");
+  }
+  function render() {
+    $("count").textContent = books.length ? books.length + (books.length === 1 ? " book" : " books") : "";
+    if (!books.length) { $("list").innerHTML = '<p class="empty">No recommendations at the moment.</p>'; return; }
+    $("list").innerHTML = books.map(function (b) {
+      var src = b.review_url ? '<p class="src">From <a href="' + esc(http(b.review_url)) + '" target="_blank" rel="noopener">' +
+        esc(b.source || "the review") + (b.review_title ? ": " + esc(b.review_title) : "") + "</a></p>" : (b.by ? '<p class="src">Suggested by ' + esc(b.by) + "</p>" : "");
+      return '<article class="card"><h2>' + esc(b.title) + '</h2><div class="by">' + esc(b.author) + (meta(b) ? " · " + esc(meta(b)) : "") + "</div>" +
+        (b.why ? '<p class="why">' + esc(b.why) + "</p>" : "") + (b.note ? '<p class="note">' + esc(b.note) + "</p>" : "") + src +
+        '<div class="row"><a class="go" href="' + esc(http(b.link)) + '" target="_blank" rel="noopener">' + esc(b.link_label) + ' UK</a>' +
+        '<button class="del" data-id="' + esc(b.id) + '">Delete</button></div></article>';
+    }).join("");
+  }
+  function load() {
+    return fetch("api/list", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (d) { books = d.books || []; render(); })
+      .catch(function (e) { $("list").innerHTML = '<p class="empty">Could not load the list (' + esc(e.message) + ").</p>"; });
+  }
+  function post(op, id) {
+    return fetch("api/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id }) })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); });
+  }
+  function toast(msg, id) {
+    $("tmsg").textContent = msg; $("undo").hidden = !id; $("undo").dataset.id = id || ""; $("toast").hidden = false;
+    clearTimeout(timer); timer = setTimeout(function () { $("toast").hidden = true; }, 8000);
+  }
+  $("list").addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".del"); if (!btn) return;
+    var id = btn.dataset.id, b = books.filter(function (x) { return x.id === id; })[0];
+    btn.disabled = true;
+    post("delete", id).then(function () {
+      books = books.filter(function (x) { return x.id !== id; }); render(); toast("Deleted “" + (b ? b.title : "") + "”", id);
+    }).catch(function (e) { btn.disabled = false; toast("Could not delete (" + e.message + ")"); });
+  });
+  $("undo").addEventListener("click", function () {
+    var id = this.dataset.id; if (!id) return;
+    post("restore", id).then(function () { $("toast").hidden = true; return load(); })
+      .catch(function (e) { toast("Could not undo (" + e.message + ")"); });
+  });
+  load();
+})();
+</script>
+</body>
+</html>
