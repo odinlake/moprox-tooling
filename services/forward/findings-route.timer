@@ -1,0 +1,7 @@
+[Unit]
+Description=Route the analyst's new findings to coach and valet, daily
+[Timer]
+OnCalendar=*-*-* 05:40:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

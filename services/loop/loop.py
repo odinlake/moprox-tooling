@@ -27,6 +27,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from errlog import err, warn, Skips        # repo hard rule: no silent errors
 import notify                              # the loop's one outward voice (firehose group)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cadence                             # how many cycles a day an agent has earned
 
 HOME     = Path.home()
 ROOT     = HOME / ".local/share/moprox/loop"    # shared by every loop agent: the lock and STOP
@@ -988,6 +990,9 @@ DENY_PATHS = {
                         "the harness that is running you. A bad patch here breaks every future "
                         "cycle including the one that would fix it, and nothing else on this box "
                         "supervises it. Propose harness changes as a finding instead.")],
+    "private-data": [("estate/analyst-marks.jsonl",
+                      "the operator's, coach's and valet's judgements of the analyst's findings, "
+                      "which set its cadence (cadence.py). Not a loop agent's to write.")],
     "moprox-memory": [("MEMORY.md", "the reconciler owns it"),
                       ("CHANGES.md", "the reconciler owns it"),
                       ("CONFLICTS.md", "the reconciler owns it"),
@@ -2407,6 +2412,16 @@ def main():
             say(f"budget: the loop as a whole has spent ${tot:.2f} of ${TOTAL_CAP:.2f} in the last "
                 f"{BUDGET_H:g}h, skipping (this agent's own share is ${spent:.2f})", 5, agent)
             return 0
+
+    # After the budget gate, so a cycle the budget refused does not use up a cadence slot. Applies
+    # only to an agent named in cadence.json; `why` is logged and never reaches the prompt.
+    may, why = cadence.gate(agent, led.get("cadence_runs") or [])
+    if not may:
+        say(why, 6, agent)
+        return 0
+    if why:
+        say(why, 6, agent)
+    led["cadence_runs"] = (led.get("cadence_runs") or [])[-49:] + [time.time()]
 
     led["cycle"] = led.get("cycle", 0) + 1
     cyc = led["cycle"]

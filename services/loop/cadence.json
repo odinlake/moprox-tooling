@@ -1,0 +1,10 @@
+{
+  "_doc": [
+    "Adaptive cadence per loop agent, read by cadence.py. An agent absent from this file is not",
+    "gated by cadence at all (burndown). levels: cycles per day at floor, normal, ceiling.",
+    "start: the day the replay counts from; the agent starts there at the normal level.",
+    "Here, not in the agent's own loop.json, because services/loop/ is the one place the loop's",
+    "change gate refuses to patch. Operator decision 2026-12-14: analyst 2 / 4 / 10."
+  ],
+  "analyst": {"levels": [2, 4, 10], "start": "2026-12-14"}
+}

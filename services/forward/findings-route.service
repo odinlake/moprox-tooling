@@ -1,0 +1,14 @@
+# The analyst's new findings, handed daily to coach (training, health) and valet (money) to keep or
+# drop. See findings_route.py. Sends nothing to the operator.
+[Unit]
+Description=moprox findings routing (analyst facts -> coach, valet)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/mikael/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/forward/findings_route.py
+TimeoutStartSec=45min
