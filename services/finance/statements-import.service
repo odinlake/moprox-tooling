@@ -1,0 +1,13 @@
+# Card statements dropped in Drive -> private-data/statements/{amex,halifax}. Install to
+# /etc/systemd/system/. Runs from the PRODUCTION checkout. The hourly private-data-sync then
+# rebuilds finance/statements.json from the folder.
+[Unit]
+Description=moprox statement importer (Drive drop -> private-data/statements)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/mikael/docindex/venv/bin/python /opt/moprox-tooling/services/finance/statements_import.py
