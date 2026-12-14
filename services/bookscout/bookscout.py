@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""bookscout — books reviewed in The Economist's Culture section, checked against Audible and the
-operator's own library; the good ones suggested on Telegram by bard, conservatively.
+"""bookscout: books reviewed in The Economist's Culture section and the Guardian's book reviews,
+checked against Audible and the operator's own library; the good ones suggested on Telegram by
+bard, conservatively.
 
 Asked for 2026-10-06: review new Culture articles, identify book recommendations, check Audible
 availability, tag topics, note the review's sentiment, cross-reference the Audible library for
@@ -25,8 +26,19 @@ HOW ONE ARTICLE IS HANDLED
      library (`bookscout profile` / `library`). It returns JSON; this file never trusts its prose.
   4. Every verdict is appended to private-data/books/economist-culture.jsonl (the record).
   5. Telegram, as #bard, ONLY for books that are on Audible with a confident match, reviewed
-     positively, of high interest, and not already owned. At most MAX_SUGGEST per run; nothing
-     at all on a quiet week. A book judged on the abstract alone must be named in it to qualify.
+     positively, of high interest, and not already owned. At most MAX_SUGGEST per run and
+     MAX_WEEK per 7 days; nothing at all on a quiet week. A book judged on the abstract alone
+     must be named in it to qualify.
+
+WHY THERE ARE TWO SOURCES AND TWO TIERS (2026-12-14)
+  The lane ran 68 days and suggested nothing. The Economist's review text has been unreadable
+  since 2026-09-28 (202 of 202 articles judged on the abstract), an abstract almost never states a
+  verdict (sentiment "unclear" on 49 of 68 book entries), and the gate demanded a positive verdict.
+  So: (a) the Guardian's book reviews are a second source whose full text is open, and (b) a book
+  whose review verdict could not be read may still qualify when the article names it, the interest
+  is high and Audible's own listeners rate it well (listener_backed), and the message says so.
+  A suggestion that does not fit under the caps waits in state["pending"] instead of being lost,
+  and canary() raises an err when the lane judges books for CANARY_DAYS and suggests none.
 
 ECONOMIST TRAFFIC RULES (operator): automatic traffic is feeds and abstracts; full articles only
 when asked. This service IS the ask for Culture reviews, so it reads them, but one at a time and
@@ -41,12 +53,31 @@ sys.path.insert(0, str(HERE.parents[1] / "forward"))
 sys.path.insert(0, str(HERE.parents[1] / "agents"))
 import errlog  # noqa: E402
 
-FEED = "https://www.economist.com/culture/rss.xml"
+# Each source: its feed, which links in it are book pieces, and the webscout tool that reads the
+# article body. The Economist needs the logged-in `read`; the Guardian is open, so plain `fetch`.
+SOURCES = [
+    {"name": "economist", "label": "The Economist", "tool": "read",
+     "feed": "https://www.economist.com/culture/rss.xml",
+     "keep": lambda it: "/culture/" in it["link"]},
+    {"name": "guardian", "label": "The Guardian", "tool": "fetch",
+     "feed": "https://www.theguardian.com/books/books+tone/reviews/rss",
+     # The reviews feed carries film and stage too; year-end lists are not reviews of a book.
+     "keep": lambda it: "/books/" in it["link"] and "review" in it["title"].lower()},
+]
+LABEL = {s["name"]: s["label"] for s in SOURCES}
+TOOL = {s["name"]: s["tool"] for s in SOURCES}
 LIBRARY = Path.home() / "projects/private-data/audible/library.json"
 RECORD = Path.home() / "projects/private-data/books/economist-culture.jsonl"
 STATE = Path.home() / ".local/state/bookscout/state.json"
 AUTH = Path.home() / ".config/claude-dev/audible/auth.json"
-MAX_SUGGEST = 2
+MAX_SUGGEST = 2                  # per run
+MAX_WEEK = 4                     # per rolling 7 days: he asked for the good ones, not a feed
+MAX_ARTICLES = 12                # judged per run; the rest stay unseen and are taken tomorrow
+PENDING_DAYS = 21                # a worthy book that did not fit under the caps waits this long
+CANARY_DAYS = 30                 # no suggestion for this long ...
+CANARY_MIN_BOOKS = 10            # ... while at least this many book entries were judged: say so
+LISTENER_MIN_RATING = 4.5        # the abstract-only tier: Audible listeners stand in for the
+LISTENER_MIN_COUNT = 15          # verdict the review would not show
 # What the operator said they want (2026-10-06): "all kinds of history, biographies and the best
 # polemics". Polemics only when the review is strong. Shown to the judge and in `profile`.
 STATED = ("all kinds of history (any period, any region), biographies and memoirs of consequential "
@@ -55,7 +86,7 @@ SUBJECTS = ["history", "biography", "memoir", "polemic", "politics", "economics"
             "technology", "nature", "health", "philosophy", "religion", "society", "arts", "music",
             "food", "travel", "sport", "business", "war", "literary fiction", "genre fiction",
             "poetry", "true crime"]
-BLOCK_BACKOFF_S = 24 * 3600
+BLOCK_BACKOFF_S = 24 * 3600     # economist only
 AUDIBLE_PD = "https://www.audible.co.uk/pd/%s"
 
 
@@ -111,6 +142,28 @@ def audible_search(keywords="", title="", author="", n=5):
     return out
 
 
+def listener_rating(asin):
+    """(average, count) of Audible listener ratings for one asin, read from the catalogue now.
+
+    Code-side on purpose: the judge's `rating` in the record is model output, and this number
+    decides whether an unread review may still lead to a suggestion."""
+    with _client() as c:
+        r = c.get("1.0/catalog/products/%s" % asin, response_groups="rating")
+    d = (((r.get("product") or {}).get("rating") or {}).get("overall_distribution") or {})
+    return float(d.get("display_average_rating") or 0), int(d.get("num_ratings") or 0)
+
+
+def listener_backed(asin, lookup=None):
+    """True when Audible's listeners rate the book well enough to stand in for an unread verdict."""
+    try:
+        avg, n = (lookup or listener_rating)(asin)
+    except Exception as exc:
+        errlog.warn("bookscout: could not read Audible listener ratings for %s, so it is not "
+                    "suggested on that basis" % asin, exc)
+        return False
+    return avg >= LISTENER_MIN_RATING and n >= LISTENER_MIN_COUNT
+
+
 def profile():
     t = library()
     g = collections.Counter(x for r in t for x in r.get("genres") or [])
@@ -137,6 +190,10 @@ def load_state():
         return {"seen": {}, "suggested": [], "blocked_until": 0}
 
 
+def _now():
+    return time.time()
+
+
 def save_state(s):
     STATE.parent.mkdir(parents=True, exist_ok=True)
     tmp = STATE.with_suffix(".tmp")
@@ -144,20 +201,38 @@ def save_state(s):
     tmp.replace(STATE)
 
 
-def culture_items(days):
-    import webscout
-    items = json.loads(webscout.call("feed", {"url": FEED, "limit": 40}, timeout=120))
+def _feed_date(s, fallback):
+    for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z"):
+        try:
+            d = datetime.datetime.strptime(s, fmt)
+            return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+        except (TypeError, ValueError):
+            pass
+    return fallback
+
+
+def feed_items(days, fetch=None):
+    """New review articles from every source, oldest first. A source whose feed fails is reported
+    at err and skipped, so one dead feed does not silence the other."""
+    if fetch is None:
+        import webscout
+        fetch = lambda url: json.loads(webscout.call("feed", {"url": url, "limit": 40}, timeout=120))
     cut = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
     out = []
-    for it in items:
+    for src in SOURCES:
         try:
-            d = datetime.datetime.strptime(it["date"], "%a, %d %b %Y %H:%M:%S %z")
-        except Exception:
-            d = cut
-        if d >= cut and "/culture/" in it["link"]:
-            out.append({"url": it["link"], "title": it["title"], "abstract": it.get("summary") or "",
-                        "date": d.date().isoformat()})
-    return out
+            items = fetch(src["feed"])
+        except Exception as exc:
+            errlog.err("bookscout: the %s feed could not be read, so its reviews are not judged "
+                       "this run" % src["label"], exc)
+            continue
+        for it in items:
+            d = _feed_date(it.get("date"), cut)
+            if d >= cut and src["keep"](it):
+                out.append({"url": it["link"], "title": it["title"],
+                            "abstract": (it.get("summary") or "").replace("Continue reading...", "").strip(),
+                            "date": d.date().isoformat(), "source": src["name"]})
+    return sorted(out, key=lambda a: a["date"])
 
 
 def index_items(days):
@@ -173,31 +248,44 @@ def index_items(days):
             if h.get("section") == "culture" and h["date"] >= cut and h["url"] not in seen:
                 seen.add(h["url"])
                 out.append({"url": h["url"], "title": h["title"], "abstract": h.get("abstract") or "",
-                            "date": h["date"]})
+                            "date": h["date"], "source": "economist"})
     return sorted(out, key=lambda a: a["date"])
 
 
-def review_text(url, st):
-    """The article body, or None. One try, and none at all inside the block back-off."""
-    if time.time() < st.get("blocked_until", 0):
+def review_text(art, st, call=None):
+    """The article body, or None. One try. For The Economist none at all inside the block back-off.
+
+    Every way of coming back empty says so: until 2026-12-14 a short or bot-check-bodied response
+    returned None with no line and no back-off, so "no text" and "never tried" looked the same."""
+    eco = art.get("source", "economist") == "economist"
+    if eco and _now() < st.get("blocked_until", 0):
         return None
-    import webscout
+    if call is None:
+        import webscout
+        call = webscout.call
+    def blocked():
+        st["blocked_until"] = _now() + BLOCK_BACKOFF_S
+        print("economist still behind DataDome; no text fetches for 24 h", flush=True)
     try:
-        t = webscout.call("read", {"url": url}, timeout=200)
-        if t and len(t) > 1500 and "DataDome" not in t:
-            return t[:20000]
-        return None
+        t = call(TOOL[art.get("source", "economist")], {"url": art["url"]}, timeout=200)
     except Exception as e:
-        if "DataDome" in str(e) or "bot check" in str(e):
-            st["blocked_until"] = time.time() + BLOCK_BACKOFF_S
-            print("economist still behind DataDome; no text fetches for 24 h", flush=True)
+        if eco and ("DataDome" in str(e) or "bot check" in str(e)):
+            blocked()
         else:
-            errlog.warn("bookscout: read failed for %s: %s" % (url, e))
+            errlog.warn("bookscout: read failed for %s: %s" % (art["url"], e))
         return None
+    if eco and t and "DataDome" in t:
+        blocked()
+        return None
+    if not t or len(t) < 1500:
+        errlog.warn("bookscout: only %d characters came back for %s, so it is judged on the "
+                    "abstract alone" % (len(t or ""), art["url"]))
+        return None
+    return t[:20000]
 
 
-PROMPT = """BOOK SCOUT (see "The operator's own entertainment" in your CLAUDE.md). Judge one Economist
-Culture article. You may run `bookscout audible`, `bookscout library` and `bookscout profile`.
+PROMPT = """BOOK SCOUT (see "The operator's own entertainment" in your CLAUDE.md). Judge one review
+article from {source_label}. You may run `bookscout audible`, `bookscout library` and `bookscout profile`.
 
 Article: {title}
 Date: {date}   URL: {url}
@@ -224,8 +312,12 @@ Do this:
    - period and place when it is history or biography (e.g. "1st century BC", "Rome"); else null.
 6. Interest for THIS listener. Their stated interests: {stated}. Then their library, from `bookscout
    profile` (and `library` for the author/series): high | medium | low with a <=20-word reason that
-   cites the stated interest or the library (an author they own, a genre they finish). A polemic is
-   "high" only with a rave. Already owned => interest "owned".
+   cites the stated interest or the library (an author they own, a genre they finish). Interest is
+   about the BOOK'S SUBJECT and this listener, nothing else: do not lower it because the review's
+   verdict is unknown, because only the abstract was available or because the Audible match is
+   uncertain. Those have their own fields. A substantial history or biography on a subject of
+   consequence is "high"; a niche or slight one is "medium". A polemic is "high" only with a
+   rave. Already owned => interest "owned".
 
 Reply with ONLY minified JSON:
 {{"books":[{{"title":"","author":"","name_source":"text|abstract|title|inferred","asin":null,
@@ -237,8 +329,10 @@ Reply with ONLY minified JSON:
 def judge(art, text):
     import run
     body = ("Review text:\n" + text) if text else "(no review text: judge from title and abstract only)"
-    out = run.run_agent("bard-books", PROMPT.format(has_text=bool(text), body=body, stated=STATED,
-                                                    subjects=", ".join(SUBJECTS), **art), timeout=900)
+    fields = {k: art[k] for k in ("title", "date", "url", "abstract")}
+    out = run.run_agent("bard-books", PROMPT.format(
+        has_text=bool(text), body=body, stated=STATED, subjects=", ".join(SUBJECTS),
+        source_label=LABEL.get(art.get("source", "economist"), "The Economist"), **fields), timeout=900)
     i, j = out.find("{"), out.rfind("}")
     if i < 0:
         raise ValueError("no JSON in bard's answer: %r" % out[:200])
@@ -276,28 +370,95 @@ def named_in(art, b):
     return None
 
 
-def worthy(b, art, has_text, owned):
-    """`owned` is owned_asins(): a set of asins, or None for "could not be read".
+def worthy(b, art, has_text, owned, backed=None):
+    """-> "review", "listeners" or None. `owned` is owned_asins(): a set, or None for unreadable.
 
-    Ownership is checked here and not left to `interest == "high"`. The judge is told to answer
-    `interest: "owned"` for a book the operator already has, so until now the docstring's "not
-    already owned" was one token of model output deep -- `Flesh` (B0DKG91X7C) is in the library
-    and is recorded exact/positive/title, i.e. every other conjunct already satisfied.
+    Common to both tiers: on Audible with an exact match, not owned (checked here against the
+    library, never left to the judge's `interest: "owned"` string), interest high, and either the
+    review text was read or the article itself names the book (`named_in`, computed, not the
+    judge's `name_source`).
 
-    Provenance is likewise computed (`named_in`) and not taken from the judge's `name_source`,
-    which stays in the record as description only."""
-    return (b.get("asin") and owned is not None and b["asin"] not in owned
-            and b.get("match") == "exact" and b.get("sentiment") in ("rave", "positive")
-            and b.get("interest") == "high"
-            and (has_text or named_in(art, b) is not None))
+    "review"     the review is positive or a rave. The original gate.
+    "listeners"  the review's verdict could not be read (sentiment "unclear", which is what an
+                 abstract supports) and Audible's own listeners rate the book highly. `backed` is
+                 listener_backed, injected so the gate stays testable without the catalogue.
+                 Added 2026-12-14: with the Economist's text blocked the original gate admitted
+                 0 of 68 entries in 68 days. A mixed or negative review never qualifies."""
+    if not (b.get("asin") and owned is not None and b["asin"] not in owned
+            and b.get("match") == "exact" and b.get("interest") == "high"
+            and (has_text or named_in(art, b) is not None)):
+        return None
+    if b.get("sentiment") in ("rave", "positive"):
+        return "review"
+    if b.get("sentiment") == "unclear" and (backed or listener_backed)(b["asin"]):
+        return "listeners"
+    return None
 
 
-def suggestion(b, art):
+def suggestion(b, art, tier="review"):
     hrs = "%d h %02d m" % divmod(b["runtime_min"], 60) if b.get("runtime_min") else ""
     meta = ", ".join(x for x in (hrs, ("★%s" % b["rating"]) if b.get("rating") else "") if x)
-    return ("📚 *%s* by %s%s\n_%s_ — %s\nWhy you: %s\n[Audible](%s) · [review](%s)"
+    src = LABEL.get(art.get("source", "economist"), "The Economist")
+    note = b.get("sentiment_note") or ""
+    if tier == "listeners":
+        note = "the review's verdict could not be read, but Audible listeners rate it highly"
+    return ("📚 *%s* by %s%s\n_%s_: %s\nWhy you: %s\n[Audible](%s) · [%s review](%s)"
             % (b.get("audible_title") or b["title"], b["author"], " (%s)" % meta if meta else "",
-               art["title"], b["sentiment_note"], b["interest_reason"], AUDIBLE_PD % b["asin"], art["url"]))
+               art["title"], note, b["interest_reason"], AUDIBLE_PD % b["asin"], src, art["url"]))
+
+
+def _rank(p):
+    b = p["book"]
+    return ({"rave": 0, "positive": 1}.get(b.get("sentiment"), 2), 0 if p["tier"] == "review" else 1,
+            -float(b.get("rating") or 0), p["ts"])
+
+
+def take_picks(st, now):
+    """Move what may be sent NOW out of state["pending"] and return it, best first.
+
+    Bounded by MAX_SUGGEST a run and MAX_WEEK a rolling 7 days (state["sent"] holds the send
+    times). What does not fit stays pending for PENDING_DAYS, then is dropped with a line: until
+    2026-12-14 the run cap was a slice, and the third worthy book of a run was lost for good."""
+    keep, dropped = [], 0
+    for p in st.get("pending") or []:
+        if p["book"]["asin"] in st["suggested"]:
+            continue
+        if now - p["ts"] > PENDING_DAYS * 86400:
+            dropped += 1
+            continue
+        keep.append(p)
+    if dropped:
+        print("bookscout: %d pending suggestion(s) expired unsent after %d days under the caps"
+              % (dropped, PENDING_DAYS), flush=True)
+    keep.sort(key=_rank)
+    st["sent"] = [t for t in st.get("sent") or [] if now - t < 7 * 86400]
+    room = max(0, min(MAX_SUGGEST, MAX_WEEK - len(st["sent"])))
+    st["pending"] = keep[room:]
+    return keep[:room]
+
+
+def canary(st, now, records=None):
+    """Raise an err when the lane has judged books for CANARY_DAYS and suggested none.
+
+    The lane was green on every operational signal for 68 days (68 of 68 runs, no failed unit, no
+    stale lane) while delivering nothing. Zero can be right for a week; it is not right for a month
+    with books going through. Re-raised at most weekly. Returns the message, or None."""
+    since = st.setdefault("canary_since", now)          # last suggestion, or when the watch began
+    if now - since < CANARY_DAYS * 86400 or now - st.get("canary_said", 0) < 7 * 86400:
+        return None
+    if records is None:
+        records = [json.loads(ln) for ln in RECORD.read_text().splitlines()] if RECORD.exists() else []
+    cut = datetime.datetime.fromtimestamp(since).isoformat(timespec="seconds")
+    arts = [r for r in records if r.get("ts", "") >= cut]
+    books = sum(len(r.get("books") or []) for r in arts)
+    if books < CANARY_MIN_BOOKS:
+        return None
+    msg = ("bookscout: no book suggested in %d days, over %d articles and %d book entries judged "
+           "(%d of the articles with review text). The gate or the sources need a look."
+           % ((now - since) // 86400, len(arts), books, sum(1 for r in arts if r.get("text"))))
+    errlog.err(msg, RuntimeError("bookscout canary"))
+    st["canary_said"] = now
+    return msg
 
 
 def send(text):
@@ -311,12 +472,18 @@ def send(text):
 def run_pass(days, dry, backfill=0):
     st = load_state()
     owned = owned_asins()                        # once per pass, not once per book
-    src = index_items(backfill) if backfill else culture_items(days)
-    arts = [a for a in src if a["url"] not in st["seen"]]
+    src = index_items(backfill) if backfill else feed_items(days)
+    new = [a for a in src if a["url"] not in st["seen"]]
+    arts = new if backfill else new[:MAX_ARTICLES]
+    if len(new) > len(arts):
+        print("bookscout: %d new article(s), judging the oldest %d now and the rest on later runs"
+              % (len(new), len(arts)), flush=True)
     quiet = bool(backfill)                       # a backfill fills the record; it never pings Telegram
-    picks, n_books = [], 0
+    n_books = 0
+    st.setdefault("pending", [])                 # a dry run fills this too, and never saves it
     for art in arts:
-        text = review_text(art["url"], st) if not dry else None
+        # A dry run stays off economist.com (the block counts every request) but reads open sources.
+        text = review_text(art, st) if not (dry and art.get("source") == "economist") else None
         try:
             books = judge(art, text)
         except Exception as e:
@@ -325,26 +492,37 @@ def run_pass(days, dry, backfill=0):
         n_books += len(books)
         rec = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), **art, "text": bool(text),
                "books": books}
-        print(json.dumps({"article": art["title"], "books": [(b.get("title"), b.get("match"), b.get("sentiment"),
-                          b.get("interest")) for b in books]}, ensure_ascii=False), flush=True)
+        print(json.dumps({"article": art["title"], "source": art.get("source"), "text": bool(text),
+                          "books": [(b.get("title"), b.get("match"), b.get("sentiment"),
+                                     b.get("interest")) for b in books]}, ensure_ascii=False), flush=True)
+        for b in books:
+            tier = None if quiet else worthy(b, art, bool(text), owned)
+            if tier and b["asin"] not in st["suggested"] \
+                    and b["asin"] not in [p["book"]["asin"] for p in st["pending"]]:
+                st["pending"].append({"book": b, "art": art, "tier": tier, "ts": _now()})
         if dry:
             continue
         RECORD.parent.mkdir(parents=True, exist_ok=True)
         with open(RECORD, "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         st["seen"][art["url"]] = {"ts": rec["ts"], "text": bool(text), "books": len(books)}
-        for b in books:
-            if worthy(b, art, bool(text), owned) and b["asin"] not in st["suggested"]:
-                picks.append((b, art))
         save_state(st)
-    picks = picks[:MAX_SUGGEST]
-    if picks and not dry and not quiet:
-        send("From The Economist's culture pages, worth a listen:\n\n" +
-             "\n\n".join(suggestion(b, a) for b, a in picks))
-        st["suggested"] += [b["asin"] for b, _ in picks]
+    picks = [] if quiet else take_picks(st, _now())
+    if picks and dry:
+        print("would send:\n" + "\n\n".join(suggestion(p["book"], p["art"], p["tier"]) for p in picks), flush=True)
+    if picks and not dry:
+        send("Reviewed lately and worth a listen:\n\n" +
+             "\n\n".join(suggestion(p["book"], p["art"], p["tier"]) for p in picks))
+        st["suggested"] += [p["book"]["asin"] for p in picks]
+        st["sent"] = (st.get("sent") or []) + [_now()] * len(picks)
+        st["canary_since"] = _now()
+    if not dry:
+        if not quiet:
+            canary(st, _now())
         save_state(st)
-    print("bookscout: %d new article(s), %d book(s), %d suggested%s"
-          % (len(arts), n_books, len(picks), " (dry run)" if dry else ""), flush=True)
+    print("bookscout: %d new article(s), %d book(s), %d suggested, %d waiting%s"
+          % (len(arts), n_books, len(picks), len(st.get("pending") or []), " (dry run)" if dry else ""),
+          flush=True)
 
 
 RANK = {"high": 0, "owned": 1, "medium": 2, "low": 3}
