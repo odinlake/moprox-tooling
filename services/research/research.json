@@ -1,0 +1,7 @@
+{
+ "_doc": "research-watch settings. categories: the arXiv listings fetched daily. fetch_max: listings read per fetch before giving up. model/effort: passed to the scout agent; empty = the CLI default.",
+ "categories": ["cs.AI", "cs.MA", "cs.SE", "cs.CL"],
+ "fetch_max": 6000,
+ "model": "fable",
+ "effort": "high"
+}

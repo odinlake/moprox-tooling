@@ -31,6 +31,10 @@ AGENTS = {
     "triage":  HOME / "projects/private-data/agents/triage",
     # The two work-queue agents (operator, 2026-11-16), called only by services/queue/queue_run.py.
     # Their model and effort are NOT here: queue_run passes them from queues.json as `extra`.
+    # The weekly research proposal (operator, 2026-12-14): ranks the week's arXiv listings against
+    # the estate's interest profile and writes one proposal. Called only by
+    # services/research/research_watch.py, never from Telegram. Read-only.
+    "scout":   HOME / "projects/private-data/agents/scout",
     "planner": HOME / "projects/private-data/agents/planner",
     "devq":    HOME / "projects/private-data/agents/devq",
 }
@@ -95,6 +99,9 @@ DEVQ_DENY = ",".join("Bash(%s)" % p for p in (
 AGENT_FLAGS = {
     # planner: reads everything, changes nothing but the issue board. Bash is for looking (git log,
     # journalctl, ssh to read a remote unit); edits, pushes, sudo and rm are denied at the tool layer.
+    "scout": ["--allowedTools", "Read,Grep,Glob",
+              "--add-dir", str(REPOS[0]), str(REPOS[1]), str(REPOS[2]), str(SHARED_MEM),
+              str(HOME / ".local/share/moprox/research")],   # the fetched paper texts; variadic: keep last
     "planner": ["--allowedTools", "Bash,Read,Grep,Glob,mcp__logview",
                 "--disallowedTools", DEV_DENY,
                 "--mcp-config", str(AGENTS["planner"] / "mcp.json"), "--strict-mcp-config",
