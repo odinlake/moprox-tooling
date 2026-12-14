@@ -24,7 +24,29 @@ def test_classify():
     assert si.classify(wrap) == ("amex", "2026-12-11_2027-01-10.pdf")
     assert si.classify(AMEX.replace("11005", "51004"))[0] is None      # the other account
     assert si.classify(HAL.format(d=4)) == ("halifax", "2026-10-04.pdf")
-    assert si.classify("HSBC Premier statement")[0] is None
+    assert si.classify("HSBC Premier leaflet")[0] is None
+    # A bank statement names the card companies as payees: the letterhead decides, not a mention.
+    hsbc = """   Your HSBC Premier Statement
+2 December 2025 to 1 January 2026
+Dr X      40-03-16   11752111   246
+24 Dec 25  DD  AMERICAN EXPRESS   5,359.12
+30 Dec 25  DD  HALIFAX   10.00   Membership Number
+"""
+    assert si.classify(hsbc) == ("hsbc", "2025-12-02_2026-01-01.pdf")
+    assert si.classify(hsbc.replace("11752111", "90222208"))[0] is None
+
+
+def test_csv_export(tmp_path):
+    si.STMT = tmp_path / "statements"
+    a = tmp_path / "HSBC_transaction_history.csv"
+    a.write_text('14/12/2026,Someone BP,-51.00\n28/11/2026,X TFR,"-2,000.00"\n')
+    assert si.place(a) == ("imported", "hsbc/export-2026-11-28_2026-12-14.csv")
+    assert si.place(a)[0] == "present"
+    a.write_text('14/12/2026,Someone BP,-51.00\n14/12/2026,New VIS,-3.00\n28/11/2026,X TFR,"-2,000.00"\n')
+    st, name = si.place(a)                      # same days, more rows: kept beside the first
+    assert st == "imported" and name.startswith("hsbc/export-2026-11-28_2026-12-14-")
+    a.write_text("Date,Thing\nfoo,bar\n")
+    assert si.place(a)[0] == "not-ours"
 
 
 def test_same_name_different_statements(tmp_path):
@@ -57,7 +79,7 @@ def test_amex_overlap_and_gaps(tmp_path):
 
 if __name__ == "__main__":            # no pytest on the estate: python3 test_statements_import.py
     test_classify()
-    for t in (test_same_name_different_statements, test_amex_overlap_and_gaps):
+    for t in (test_csv_export, test_same_name_different_statements, test_amex_overlap_and_gaps):
         with tempfile.TemporaryDirectory() as d:
             t(Path(d))
     print("statements_import: ok")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""statements_import: card statements the operator dropped in Drive -> private-data/statements.
+"""statements_import: card and bank statements the operator dropped in Drive -> private-data/statements.
 
 The operator uploads statement PDFs to Drive root. docwatch files a renamed copy and logs it in
 filed.jsonl. Until 2026-12-14 a dev session then copied each PDF into statements/<card>/ by hand,
@@ -45,6 +45,8 @@ GDRIVE = HERE.parent / "drive" / "gdrive.py"
 # The Amex account build.py's series is made of. Card ...51004 is a different account with its own
 # history (see moprox-memory amex-second-account-safekey-lane); mixing it in would double the spend.
 AMEX_ACCOUNT = "11005"
+# The HSBC current account finance/hsbc.py builds. His other HSBC accounts would need their own series.
+HSBC_ACCOUNT = "11752111"
 MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september",
           "october", "november", "december"]
 _M = "|".join(MONTHS)
@@ -57,7 +59,24 @@ def _date(d, mon, y):
 def classify(text):
     """-> (card, filename) for a statement this estate ingests, or (None, reason)."""
     low = text.lower()
-    if "american express" in low or "membership number" in low:
+    # By letterhead, HSBC first: a bank statement lists "AMERICAN EXPRESS" and "HALIFAX" as payees.
+    if "hsbc" in low and re.search(r"Your HSBC \w+ Statement", text):
+        acct = re.search(r"\b\d{2}-\d{2}-\d{2}\s+(\d{8})\b", text)
+        if not acct or acct.group(1) != HSBC_ACCOUNT:
+            return None, f"HSBC statement for account {acct.group(1) if acct else '?'}, not ...{HSBC_ACCOUNT[-4:]}"
+        m = re.search(rf"^\s*(\d{{1,2}})\s+({_M})(?:\s+(\d{{4}}))?\s+to\s+(\d{{1,2}})\s+({_M})\s+(\d{{4}})\s",
+                      text, re.I | re.M)
+        if not m:
+            return None, "HSBC statement without a readable '<day> <month> to <day> <month> <year>' period"
+        d1, m1, y1, d2, m2, y2 = m.groups()
+        end = _date(d2, m2, y2)
+        start = _date(d1, m1, y1 or y2)
+        if start > end:
+            start = start.replace(year=start.year - 1)
+        if not 20 <= (end - start).days <= 40:
+            return None, f"HSBC period {start}..{end} is not about a month long"
+        return "hsbc", f"{start}_{end}.pdf"
+    if "membership number" in low:
         acct = re.search(r"xxxx-xxxxxx-(\d{5})", text)
         if not acct:
             return None, "Amex statement without a readable membership number"
@@ -81,7 +100,27 @@ def classify(text):
         if not m:
             return None, "Halifax document without a statement date beside 'Minimum payment due'"
         return "halifax", f"{_date(*m.groups())}.pdf"
-    return None, "neither an Amex nor a Halifax card statement"
+    return None, "not an Amex, Halifax or HSBC statement this estate ingests"
+
+
+def classify_csv(path):
+    """HSBC's online-banking export: no header, no account number, rows of DD/MM/YYYY,details,amount.
+    Named for the days it spans. It carries no bank name at all, so the shape is the only test,
+    and the caller only offers files docwatch already called HSBC."""
+    import csv
+    dates = []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for r in csv.reader(f):
+            if not r or not "".join(r).strip():
+                continue
+            try:
+                dates.append(datetime.datetime.strptime(r[0].strip(), "%d/%m/%Y").date())
+                float(r[2].replace(",", ""))
+            except (ValueError, IndexError):
+                return None, f"not an HSBC transaction export (row {r!r:.80})"
+    if not dates:
+        return None, "empty CSV"
+    return "hsbc", f"export-{min(dates)}_{max(dates)}.csv"
 
 
 def pdf_text(path):
@@ -98,15 +137,23 @@ def sha(path):
 def place(src, dry=False):
     """Classify one local PDF and put it in the drop. -> (status, detail).
     status: imported | present | conflict | not-ours"""
-    card, name = classify(pdf_text(src))
+    is_csv = str(src).lower().endswith(".csv")
+    card, name = classify_csv(src) if is_csv else classify(pdf_text(src))
     if not card:
         return "not-ours", name
     dest = STMT / card / name
     if dest.exists():
         if sha(dest) == sha(src):
             return "present", f"{card}/{name}"
-        return "conflict", f"{card}/{name} already exists with different content; kept the existing file"
-    if card == "amex":                      # build.py refuses an overlap; do not create one
+        if not is_csv:
+            return "conflict", f"{card}/{name} already exists with different content; kept the existing file"
+        # Two exports over the same days with different rows (a pending row settled): keep both,
+        # hsbc.py takes each day from the export that reaches furthest and compares the rest.
+        name = f"{name[:-4]}-{sha(src)[:8]}.csv"
+        dest = STMT / card / name
+        if dest.exists():
+            return "present", f"{card}/{name}"
+    if card in ("amex", "hsbc") and not is_csv:   # the builders refuse an overlap; do not create one
         s, e = (datetime.date.fromisoformat(x) for x in name[:-4].split("_"))
         for other in sorted((STMT / card).glob("*.pdf")):
             m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.pdf", other.name)
@@ -129,6 +176,11 @@ def gaps():
     for (_, e), (s, _) in zip(per, per[1:]):
         if (s - e).days > 1:
             out.append(f"amex: nothing between {e} and {s}")
+    per = sorted(tuple(datetime.date.fromisoformat(x) for x in f.stem.split("_"))
+                 for f in (STMT / "hsbc").glob("*_*.pdf"))
+    for (_, e), (s, _) in zip(per, per[1:]):
+        if (s - e).days > 1:
+            out.append(f"hsbc: nothing between {e} and {s}")
     hal = sorted(datetime.date.fromisoformat(f.stem) for f in (STMT / "halifax").glob("*.pdf"))
     for a, b in zip(hal, hal[1:]):
         if (b - a).days > 40:
@@ -150,9 +202,10 @@ def candidates():
             skips.add(exc)
             continue
         blob = " ".join(str(r.get(k) or "") for k in ("old_name", "proposed", "summary", "tags")).lower()
-        if not str(r.get("old_name") or "").lower().endswith(".pdf"):
-            continue
-        if "statement" in blob and re.search(r"amex|american express|halifax", blob):
+        ext = os.path.splitext(str(r.get("old_name") or "").lower())[1]
+        if ext == ".pdf" and "statement" in blob and re.search(r"amex|american express|halifax|hsbc", blob):
+            rows.append(r)
+        elif ext == ".csv" and "hsbc" in blob:
             rows.append(r)
     skips.report(total=len(lines))
     return rows
@@ -162,7 +215,7 @@ def fetch(file_id, into):
     r = subprocess.run([sys.executable, str(GDRIVE), "get", file_id, str(into)],
                        capture_output=True, text=True, timeout=300)
     pdfs = sorted(Path(into).glob("*"))
-    if r.returncode != 0 or not pdfs:
+    if r.returncode != 0 or len(pdfs) != 1:
         raise RuntimeError(f"gdrive get {file_id} exit {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
     return pdfs[0]
 
