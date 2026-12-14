@@ -353,7 +353,43 @@ def weekly(now):
     other = len([i for i in iss if (i.get("owner") or "") not in ("operator", "planner", "dev")])
     lines.append(f"\nQueues: you {len(mine)}, {q('planner')}, {q('dev')}"
                  + (f", other agents {other}" if other else "") + ". mo.lan/issues")
+    lines += spot_check(now)
     return lines
+
+
+def spot_check(now, n=2):
+    """Two of the analyst's findings from the last week, at random, for the operator to judge.
+
+    Operator, 2026-12-14: the analyst's cadence follows whether its findings are any good, and a
+    sample he judges himself is the guard against it earning cycles on trivia (the rule is in
+    services/loop/cadence.py). Drawn from findings that already had a fix landed by another agent,
+    so the sample is of what the estate acted on. Seeded by the ISO week, so a --dry run shows the
+    same two the post will. A failure here costs the roundup two lines, not the roundup."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "loop"))
+        import cadence, random, re
+        from datetime import datetime
+        week = [slug for _, slug in cadence.landed("analyst", now - 7 * 86400, now)]
+        if not week:
+            return []
+        up, down = cadence._marks()
+        level = cadence.replay([t for t, _, _ in cadence.credits("analyst", cadence.conf("analyst")["start"], now)],
+                               cadence.conf("analyst")["start"], now)[0]
+        rnd = random.Random(datetime.fromtimestamp(now).strftime("%G-%V"))
+        picks = rnd.sample(sorted(week), min(n, len(week)))
+        out = [f"\nAnalyst: {cadence.conf('analyst')['levels'][level]} cycles/day. Two of its "
+               f"{len(week)} findings acted on this week; tell any agent up or down:"]
+        for slug in picks:
+            head = (cadence.MEMORY / f"{slug}.md").read_text()[:1500]
+            m = re.search(r'^description:\s*"?(.*?)"?\s*$', head, re.M)
+            desc = " ".join((m.group(1) if m else "").split()).replace(" — ", ": ").replace("—", "-")
+            cut = desc[:220].rsplit(" ", 1)[0] + "…" if len(desc) > 220 else desc
+            out.append(f"• {slug}: {cut}")
+        return out
+    except Exception as exc:
+        errlog.err("incident-digest: could not build the analyst spot check, so the roundup goes "
+                   "out without it", exc)
+        return []
 
 
 def main():

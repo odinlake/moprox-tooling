@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Mark an analyst finding up or down (see analyst_mark.py). Resolves the script next to itself, so
+# the installed link runs the production tree (/opt).
+exec /usr/bin/python3 "$(dirname "$(readlink -f "$0")")/analyst_mark.py" "$@"
