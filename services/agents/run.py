@@ -99,7 +99,10 @@ DEVQ_DENY = ",".join("Bash(%s)" % p for p in (
 AGENT_FLAGS = {
     # planner: reads everything, changes nothing but the issue board. Bash is for looking (git log,
     # journalctl, ssh to read a remote unit); edits, pushes, sudo and rm are denied at the tool layer.
+    # --allowedTools only pre-approves; on this box the session default lets other tools through,
+    # and scout's first run (2026-12-14) used Bash. It reads; it must not be able to do more.
     "scout": ["--allowedTools", "Read,Grep,Glob",
+              "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent",
               "--add-dir", str(REPOS[0]), str(REPOS[1]), str(REPOS[2]), str(SHARED_MEM),
               str(HOME / ".local/share/moprox/research")],   # the fetched paper texts; variadic: keep last
     "planner": ["--allowedTools", "Bash,Read,Grep,Glob,mcp__logview",
