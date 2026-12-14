@@ -50,6 +50,13 @@ STATE_DIR="${MOPROX_DEV_STATE_DIR:-/home/mikael/.local/state/moprox-dev}"
 PROJECT_DIR="/home/mikael/.claude/projects/$(printf %s "$PWD" | sed 's#[/.]#-#g')"
 STATE="$STATE_DIR/$ID.session"
 FORK_FLAG="$STATE_DIR/$ID.fork"   # dropped by dev-cycle.sh; see "THE FORK FLAG" above
+# THE FRESH FLAG (operator, 2026-12-14). Dropped by dev-fresh.sh, nightly for dev and on demand.
+# One-shot like the fork flag, and its opposite: the next start does NOT resume. It begins a new
+# session whose only inheritance is a LEAN handoff (dev-handoff.py, MOPROX_HANDOFF_MODE=lean): work
+# left unfinished in the last day, nothing older. A long-lived thread carried every closed topic
+# forward through each compaction, which cost context on every step and pulled answers off topic.
+# The old transcript is untouched and stays searchable (`topics`, `thread-search`).
+FRESH_FLAG="$STATE_DIR/$ID.fresh"
 # The remote-control name the CURRENT bridge registration was made under. `--remote-control <name>`
 # is read only when a registration is created; a plain --resume reattaches to the old one, so a
 # renamed RC_NAME never reaches a resumed session. On 2026-09-26 the rename to "moprox dev THREE"
@@ -124,6 +131,15 @@ else
   reason="no recorded session"
 fi
 
+nightly=0
+if [ -e "$FRESH_FLAG" ]; then
+  rm -f "$FRESH_FLAG"                      # one-shot whether or not the launch succeeds
+  if [ "$resume" = 1 ]; then
+    resume=0; nightly=1
+    reason="scheduled fresh start: closed topics are dropped, the old transcript stays searchable"
+  fi
+fi
+
 # --- who this instance is -----------------------------------------------------------------------
 # The only per-agent part of this script. Everything above and below is shared, which is the point:
 # the resume/fork/fallback machinery was expensive to get right and must not exist in two copies.
@@ -140,7 +156,7 @@ case "$ID" in
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
     # lowercase agent ids keep "moprox"; a rename forks the thread on the next start (below).
     RC_NAME="MX DEV"
-    PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals."
+    PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals. Your session starts fresh every night and closed topics are not carried over. Past conversations are a cold archive: when the operator refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt (a broad question, a long thread, raw tool output from ~/.claude/projects), give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context."
     ;;
   coach)
     RC_NAME="MX COACH"
@@ -220,11 +236,22 @@ if [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOFF_
   if [ -z "$(find "$SUMMARY_STAMP" -newermt "-$SUMMARY_MIN_GAP seconds" -print -quit 2>/dev/null)" ]; then
     touch "$SUMMARY_STAMP"
     say "distilling the rolled-over transcript ($old_sid) into $HANDOFF_FILE"
-    CLAUDE_BIN="$CLAUDE" "$HANDOFF_BIN" "$old_tx" "$HANDOFF_FILE" || say "handoff distiller failed; starting without one"
+    mode=full; [ "$nightly" = 1 ] && mode=lean
+    CLAUDE_BIN="$CLAUDE" MOPROX_HANDOFF_MODE="$mode" "$HANDOFF_BIN" "$old_tx" "$HANDOFF_FILE" || say "handoff distiller failed; starting without one"
   else
     say "reusing the existing handoff (a recap or handoff was issued less than $SUMMARY_MIN_GAP s ago)"
+    # ...except on a scheduled fresh start: the file on disk is then a FULL handoff from some earlier
+    # rollover, which is precisely the baggage this start exists to drop. Start with none.
+    [ "$nightly" = 1 ] && : > "$HANDOFF_FILE"
   fi
-  if [ -s "$HANDOFF_FILE" ]; then
+  if [ -s "$HANDOFF_FILE" ] && [ "$nightly" = 1 ]; then
+    # No recap to the operator: this happens every night and he does not want a morning message
+    # about it. One line, so the app shows the session is up.
+    set -- "This is a scheduled fresh start of your session (previous thread $old_sid). It is deliberate: closed topics are not carried over. The note below lists ONLY work left unfinished in the last day; it is not a to-do list of older items and you must not go looking for more. Reply with exactly one short line saying the session is fresh and how many unfinished items it carries, run no tools, and wait for the operator. If he later refers to something that is not in your context, look it up (topics, then thread-search) rather than asking him to repeat it.
+
+---- UNFINISHED FROM THE LAST DAY ----
+$(cat "$HANDOFF_FILE")"
+  elif [ -s "$HANDOFF_FILE" ]; then
     set -- "Your previous thread ($old_sid) rolled over: $reason. This is a fresh session, and the HANDOFF below was distilled from that thread's transcript. Read it, give the operator a 3-6 bullet recap of where things stand ending with the single most useful next step, then continue from there. Do not treat it as complete: verify anything you act on.
 
 ---- HANDOFF ----

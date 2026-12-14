@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly fresh start of MX DEV (03:30, retried 04:30 and 05:30 if it was busy)
+
+[Timer]
+OnCalendar=*-*-* 03,04,05:30:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target
