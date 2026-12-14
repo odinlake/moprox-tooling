@@ -27,7 +27,8 @@ MAX_MB=50   # GitHub hard-rejects >100 MB; bail loudly well before that rather t
 # confined to these paths is a machine artifact this script made and can finish itself. The table's
 # full rationale, and the format, are at the PRODUCERS use site further down.
 # out|producer|input paths, all repo-relative.
-PRODUCERS="finance/statements.json|finance/build.py|statements mail"
+PRODUCERS="finance/statements.json|finance/build.py|statements mail
+finance/hsbc.json|finance/hsbc.py|statements/hsbc"
 regen_outs() { printf '%s\n' "$PRODUCERS" | cut -d'|' -f1; }
 
 # True when EVERY currently-conflicted path is one of our regen outputs, and there is at least one.

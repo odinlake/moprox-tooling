@@ -161,6 +161,13 @@
    "note": "The same question for the other card, and a separate lane because one archive growing while the other has stopped is exactly the state that must not average out: on 2026-10-05 Halifax was 2219.6 h / 92 d past its newest statement date (18 PDFs, newest 2026-07-05) while Amex was 117 d past its newest period end. Three Halifax statements from 2026-08 onward have no PDF.\n\nHalifax names the file by the statement date alone (`2026-07-05.pdf`) where Amex names a range; the kind takes the newest YYYY-MM-DD in the basename, which is the end of the covered period under both conventions and needs no per-lane pattern.\n\n1344 h = 56 d, the same as Amex and for the same reason. Halifax statements around the 3rd-5th, and over the 17 consecutive period-end gaps in the archive 16 are 28..33 d; the one outlier is 59 d, the missing 2025-03 statement, which is a real hole and the class of thing this lane is for. The single incremental add in the whole archive \u2014 2026-07-05.pdf, committed 2026-07-06 \u2014 puts the availability lag at about a day here, so 33 + lag is comfortably inside 56 d.\n\nCAVEAT as above: a breach means go and fetch them. Layout verified 2026-10-05 against the live archive."
   },
   {
+   "name": "statements-hsbc",
+   "kind": "filename_period",
+   "glob": "~/projects/private-data/statements/hsbc/*",
+   "max_age_h": 1680,
+   "note": "Newest day the HSBC current-account archive covers, statement PDF or CSV export (both are named for their period; finance/hsbc.py builds finance/hsbc.json from them). 70 days on purpose: HSBC's online export reaches back only about 90 days (the 2026-12-14 export began 2026-09-14), so an upload missed for longer than that can only be recovered from monthly statement PDFs. The breach means: ask the operator for a fresh export, one file, from online banking, Search and filter, Download."
+  },
+  {
    "name": "amex-alerts-arriving",
    "kind": "jsonl_newest",
    "glob": "~/projects/private-data/notifications/notif-*.jsonl",
