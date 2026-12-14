@@ -29,6 +29,7 @@ install -m 0755 services/sessions/creds-check.py         /usr/local/bin/moprox-c
 install -m 0755 services/sessions/dev-launch.sh           /usr/local/bin/moprox-dev-launch
 install -m 0755 services/sessions/dev-handoff.py          /usr/local/bin/moprox-dev-handoff
 install -m 0755 services/sessions/dev-cycle.sh           /usr/local/bin/moprox-dev-cycle
+install -m 0755 services/sessions/dev-fresh.sh           /usr/local/bin/moprox-dev-fresh
 cp services/sessions/moprox-dev@.service services/sessions/moprox-dev-cycle@* \
    services/sessions/moprox-creds-warn.* /etc/systemd/system/
 systemctl daemon-reload
@@ -41,7 +42,7 @@ install -m644 services/sessions/moprox-dev@cook.conf \
   /etc/systemd/system/moprox-dev@cook.service.d/override.conf
 systemctl daemon-reload
 systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook
-systemctl enable --now moprox-dev-cycle@dev.timer moprox-dev-cycle@cook.timer \
+systemctl enable --now moprox-dev-fresh@dev.timer moprox-dev-cycle@cook.timer \
   moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer
 systemctl enable --now moprox-creds-warn.timer
 ```
@@ -84,6 +85,17 @@ The flag is consumed whether or not the launch succeeds, so a crash loop can't s
 | crash, credential gate, reboot, manual `systemctl restart` | plain `--resume` | kept | reused |
 | weekly `moprox-dev-cycle` | `--fork-session` | kept | **rotated** |
 | pointer cleared / cap tripped | `--session-id <new>` | dropped | new |
+
+**Nightly fresh start (dev only, since 2026-12-14; other standing sessions to follow).**
+`moprox-dev-fresh@dev.timer` (03:30, retried 04:30 and 05:30 if the session was active in the last
+20 minutes) runs `/usr/local/bin/moprox-dev-fresh dev`, which drops a one-shot `dev.fresh` flag and
+restarts the unit. The launcher then starts a NEW session with a lean handoff
+(`MOPROX_HANDOFF_MODE=lean`: unfinished work from the last 24 h, compaction summaries excluded, at
+most 25 lines) and no recap to the operator. Why: a thread that only ever resumed, forked and
+compacted carried every closed topic forward, which cost context on every step and pulled answers
+off topic. Nothing is lost: the old transcript stays on disk and in the thread archive. A fresh
+start is a new registration, so dev no longer needs the weekly `moprox-dev-cycle@dev.timer`
+(disabled). On demand: `sudo /usr/local/bin/moprox-dev-fresh dev --now`.
 
 **Fresh-start triggers** (all logged to the PTY log as `moprox-dev-launch <id>: fresh session … (<reason>)`):
 no pointer · pointer isn't a UUID · transcript missing · transcript > 200 MiB · transcript untouched > 90 d

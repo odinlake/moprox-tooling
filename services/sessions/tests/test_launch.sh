@@ -105,6 +105,17 @@ if [ -n "$real" ]; then
     ok "$(argv | grep -qx -- '--session-id' && echo 1 || echo 0)" "over the cap: starts FRESH"
     ok "$(argv | grep -q 'HANDOFF-STUB read' && echo 1 || echo 0)" "and submits the distilled handoff as its first prompt"
     ok "$(argv | grep -q 'rolled over: transcript' && echo 1 || echo 0)" "naming why the thread rolled over"
+    # The fresh flag (2026-12-14): a resumable thread starts FRESH anyway, with a LEAN handoff and
+    # no recap to the operator; the flag is one-shot.
+    printf '%s\n' "$sid" > "$tmp/state/coach.session"; rm -f "$tmp/state/coach.recap"; touch "$tmp/state/coach.fresh"
+    printf '#!/bin/sh\necho "STUB mode=$MOPROX_HANDOFF_MODE" > "$2"\n' > "$tmp/handoff"
+    rc=$(MOPROX_DEV_HANDOFF_BIN="$tmp/handoff" run coach /home/mikael/projects/private-data/agents/coach)
+    ok "$(argv | grep -qx -- '--resume' && echo 0 || echo 1)" "fresh flag: a resumable thread is NOT resumed"
+    ok "$(argv | grep -q 'STUB mode=lean' && echo 1 || echo 0)" "and gets the lean handoff"
+    ok "$(argv | grep -q 'scheduled fresh start' && echo 1 || echo 0)" "under the no-recap prompt"
+    ok "$([ ! -e "$tmp/state/coach.fresh" ] && echo 1 || echo 0)" "and the flag is consumed"
+    rc=$(run coach /home/mikael/projects/private-data/agents/coach)
+    ok "$(argv | grep -qx -- '--session-id' && echo 1 || echo 0)" "the new id has no transcript yet, so the next start is fresh too (fake claude wrote none)"
   else
     echo "SKIP  resume case: newest coach transcript is $((size/1024)) KiB, over the 5 MiB cap"
   fi

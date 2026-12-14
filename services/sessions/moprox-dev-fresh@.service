@@ -1,0 +1,7 @@
+[Unit]
+Description=Nightly fresh start of moprox session %i (lean handoff, closed topics dropped)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/moprox-dev-fresh %i
