@@ -1,0 +1,9 @@
+[Unit]
+Description=Import newly uploaded card statements
+[Timer]
+# Shortly before private-data-sync's hourly build (:00), so an upload is on the dashboard within
+# about an hour of docwatch filing it.
+OnCalendar=*-*-* *:50:00
+Persistent=true
+[Install]
+WantedBy=timers.target
