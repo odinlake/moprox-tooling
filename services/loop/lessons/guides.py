@@ -337,8 +337,9 @@ def merge(arm, entries, work, gate, only_group=None, retry_failed=False):
             if len(guide_text(arm, items, "x" * 120)) <= CAP_CHARS:
                 return items
             return _shorter(arm, groups[0], items, work, gate, retry_failed)
-        entries = [(f"list {rnd}.{gi} lesson {i}", f"When {it['when']}\nCheck: {it['check']}")
-                   for gi, r in enumerate(recs) for i, it in enumerate(r["items"], 1)]
+        # each group's output is one entry of the next round: 8 lists fold into one, as in the plan
+        entries = [(f"merged list {rnd}.{gi}", render_items(r["items"], evidence=False))
+                   for gi, r in enumerate(recs)]
         rnd += 1
 
 

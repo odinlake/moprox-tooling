@@ -143,6 +143,13 @@ g0 = next(p for p in calls if "[e0]" in p)
 check("groups are taken in order (threads may run them in any order)",
       ("[e7]" in g0, "[e8]" in g0, any("[e8]" in p and "[e15]" in p and "[e16]" not in p for p in calls)),
       (True, False, True))
+check("round 2 takes each group's whole list as one entry",
+      (calls[-1].count("[merged list 1."), "[merged list 1.2]" in calls[-1]), (3, True))
+calls.clear()
+w3 = tmp / "w3"
+w3.mkdir()
+guides.merge("C", [(f"e{i}", "t") for i in range(64)], w3, gate)
+check("64 entries: 8 groups and one final, 9 calls", len(calls), 9)
 calls.clear()
 guides.merge("B", entries, work, gate)
 check("a rerun reuses every finished group", len(calls), 0)
