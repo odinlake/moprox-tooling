@@ -35,6 +35,12 @@
   "lane that names it in implied_by keeps raising, alone, unless it carries the same pause itself.",
   "See expected_stale in check.py.",
   "",
+  "`known_gaps: [{from: <basename>, to: <basename>, why: ...}]` on a filename_period lane: an",
+  "interior hole that can never be filled, dropped from the report only when BOTH files of the",
+  "consecutive pair match an entry exactly. No ranges or wildcards: any other hole, a wider one",
+  "starting or ending at one of those files included, still breaches; the tip clause is untouched.",
+  "A malformed value is an err on every run and hides nothing. See known_gaps in check.py.",
+  "",
   "Only lanes whose layout has actually been verified are listed. Declaring a path nobody checked",
   "is the very failure this file is meant to catch \u2014 mail enrichment is absent for exactly that",
   "reason. Local-news ARRIVAL was absent for that reason too until its store's layout was measured",
@@ -158,7 +164,14 @@
    "kind": "filename_period",
    "glob": "~/projects/private-data/statements/halifax/*.pdf",
    "max_age_h": 1344,
-   "note": "The same question for the other card, and a separate lane because one archive growing while the other has stopped is exactly the state that must not average out: on 2026-10-05 Halifax was 2219.6 h / 92 d past its newest statement date (18 PDFs, newest 2026-07-05) while Amex was 117 d past its newest period end. This note carries no undated count, because check.py appends it verbatim to every breach and a count here reads as the state NOW: the sentence that closed this paragraph named three 2026-08..10 statements as having no PDF, and private-data b006a69a (2026-12-14) filed all three while the record went on serving it. The archive's state is the breach line this note is appended to.\n\nHalifax names the file by the statement date alone (`2026-07-05.pdf`) where Amex names a range; the kind takes the newest YYYY-MM-DD in the basename, which is the end of the covered period under both conventions and needs no per-lane pattern.\n\n1344 h = 56 d, the same as Amex and for the same reason. Halifax statements around the 3rd-5th, and over the 17 consecutive period-end gaps in the archive as it then stood 16 are 28..33 d; the one outlier is 59 d, the missing 2025-03 statement, which is a real hole and the class of thing this lane is for. The one incremental add in the archive as it then stood \u2014 2026-07-05.pdf, committed 2026-07-06 \u2014 puts the availability lag at about a day here, so 33 + lag is comfortably inside 56 d.\n\nCAVEAT as above, and read WHICH clause breached: only the tip clause (`newest covered period ends ...`) means go and fetch them. An interior-gap clause names a period from the archive's past -- the 2025-03 hole -- which no recent download clears. Layout verified 2026-10-05 against the live archive."
+   "known_gaps": [
+    {
+     "from": "2025-02-03.pdf",
+     "to": "2025-04-03.pdf",
+     "why": "March 2025 statement never filed (announced by mail 2025-03-04); operator told 2026-12-14; accepted as permanent by planner, i-20261215-174255"
+    }
+   ],
+   "note": "The same question for the other card, and a separate lane because one archive growing while the other has stopped is exactly the state that must not average out: on 2026-10-05 Halifax was 2219.6 h / 92 d past its newest statement date (18 PDFs, newest 2026-07-05) while Amex was 117 d past its newest period end. This note carries no undated count, because check.py appends it verbatim to every breach and a count here reads as the state NOW: the sentence that closed this paragraph named three 2026-08..10 statements as having no PDF, and private-data b006a69a (2026-12-14) filed all three while the record went on serving it. The archive's state is the breach line this note is appended to.\n\nHalifax names the file by the statement date alone (`2026-07-05.pdf`) where Amex names a range; the kind takes the newest YYYY-MM-DD in the basename, which is the end of the covered period under both conventions and needs no per-lane pattern.\n\n1344 h = 56 d, the same as Amex and for the same reason. Halifax statements around the 3rd-5th, and over the 17 consecutive period-end gaps in the archive as it then stood 16 are 28..33 d; the one outlier is 59 d, the missing 2025-03 statement, which is a real hole and the class of thing this lane is for. That hole cannot be filled (the operator left it out of the 2026-12-14 upload, and no bank serves a 2025 PDF), so it is declared in this lane's known_gaps and no longer breaches. The one incremental add in the archive as it then stood \u2014 2026-07-05.pdf, committed 2026-07-06 \u2014 puts the availability lag at about a day here, so 33 + lag is comfortably inside 56 d.\n\nCAVEAT as above, and read WHICH clause breached: only the tip clause (`newest covered period ends ...`) means go and fetch them. An interior-gap clause names a period from the archive's past that no recent download clears; the 2025-03 hole is declared in known_gaps, so any interior-gap clause here is a NEW hole, never that one. Layout verified 2026-10-05 against the live archive."
   },
   {
    "name": "statements-hsbc",

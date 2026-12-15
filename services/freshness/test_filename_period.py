@@ -56,7 +56,10 @@ def at(stamp, lane):
 with tempfile.TemporaryDirectory() as tmp:
     for d in HALIFAX:
         (Path(tmp) / f"{d}.pdf").touch()
-    lane = dict(shipped, glob=f"{tmp}/*.pdf")
+    # The cases below measure the hole rule itself, so they run without the shipped declaration of
+    # this very hole; the known_gaps cases at the end put it back.
+    lane = {k: v for k, v in shipped.items() if k != "known_gaps"}
+    lane["glob"] = f"{tmp}/*.pdf"
 
     # The live state: tip stale AND the interior hole. Also far ahead, where the age gains a digit.
     for stamp in ("2026-12-10", "2028-12-10"):
@@ -86,6 +89,56 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Healthy: neither.
     case("fresh and whole: ok", at("2026-07-20", dict(lane, max_age_h=1500)), None)
+
+    # known_gaps (i-20261215-174255): the shipped entry hides exactly that pair and nothing else.
+    case("shipped lane declares exactly the 2025-03 hole",
+         [(g["from"], g["to"]) for g in shipped.get("known_gaps", [])],
+         [("2025-02-03.pdf", "2025-04-03.pdf")])
+    kg = dict(lane, known_gaps=shipped["known_gaps"])
+    case("known gap, fresh tip: ok", at("2026-07-20", kg), None)
+    detail = at("2026-12-10", kg)
+    case("known gap, stale tip: tip clause only",
+         (detail.startswith("newest covered period ends 2026-07-05"), "interior gap" in detail),
+         (True, False))
+
+    errs = []
+    real_err = check.errlog.err
+    check.errlog.err = lambda msg, exc=None, **kw: errs.append(msg)
+    try:
+        for bad in ({"from": "2025-02-03.pdf", "to": "2025-04-03.pdf"},
+                    [{"from": "2025-02-03.pdf", "to": "2025-04-03.pdf", "why": " "}],
+                    [{"from": "2025-02-03.pdf", "why": "x"}],
+                    ["2025-02-03.pdf -> 2025-04-03.pdf"],
+                    [shipped["known_gaps"][0], {"from": "a.pdf", "to": "b.pdf"}]):
+            errs.clear()
+            detail = at("2026-07-20", dict(lane, known_gaps=bad))
+            case(f"malformed {bad!r:.50}: hole still reported", HOLE in (detail or ""), True)
+            case(f"malformed {bad!r:.50}: one err naming the lane",
+                 (len(errs), "statements-halifax" in "".join(errs)), (1, True))
+        errs.clear()
+        at("2026-07-20", kg)
+        case("well-formed known_gaps: no err", errs, [])
+    finally:
+        check.errlog.err = real_err
+
+with tempfile.TemporaryDirectory() as tmp:
+    # The declared hole plus a second one elsewhere (2025-10-05 missing): only the second is told.
+    for d in HALIFAX:
+        if d != "2025-10-05":
+            (Path(tmp) / f"{d}.pdf").touch()
+    kg = dict(shipped, glob=f"{tmp}/*.pdf")
+    detail = at("2026-07-20", kg)
+    case("known gap + new hole: only the new one",
+         (detail.startswith("1 interior gap(s)"), "2025-09-03.pdf -> 2025-11-03.pdf (61 d)" in detail,
+          "2025-02-03.pdf" in detail), (True, True, False))
+
+with tempfile.TemporaryDirectory() as tmp:
+    # 2025-04-03.pdf goes missing too: the hole is now 2025-02-03 -> 2025-05-04, not the declared pair.
+    for d in HALIFAX:
+        if d != "2025-04-03":
+            (Path(tmp) / f"{d}.pdf").touch()
+    detail = at("2026-07-20", dict(shipped, glob=f"{tmp}/*.pdf"))
+    case("known gap widened: breaches", "2025-02-03.pdf -> 2025-05-04.pdf (90 d)" in (detail or ""), True)
 
 case("DETAIL_SEP is not breach_message's separator", " | " in check.DETAIL_SEP, False)
 

@@ -176,6 +176,42 @@ def check_newest_file(lane, skips):
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def known_gaps(lane):
+    """The (from, to) basename pairs a filename_period lane declares as permanent holes.
+
+    Empty when the key is absent. A malformed value (not a list, an entry that is not an object,
+    a from/to that is not a non-empty string, an empty why) is an err naming the lane on every
+    run and the WHOLE key is ignored, so the lane raises as normal: a typo must hide nothing.
+    Not a ValueError out of the check, which main() would report and then skip the lane, i.e.
+    silence it — the same rule expected_stale follows.
+    """
+    kg = lane.get("known_gaps")
+    if kg is None:
+        return set()
+    pairs = set()
+    problem = None
+    if not isinstance(kg, list):
+        problem = f"is {type(kg).__name__}, not a list"
+    else:
+        for i, e in enumerate(kg):
+            if not isinstance(e, dict):
+                problem = f"entry {i} is {type(e).__name__}, not an object"
+                break
+            fr, to, why = e.get("from"), e.get("to"), e.get("why")
+            if not (isinstance(fr, str) and fr.strip() and isinstance(to, str) and to.strip()):
+                problem = f"entry {i} lacks a from/to basename: {e!r}"
+                break
+            if not (isinstance(why, str) and why.strip()):
+                problem = f"entry {i} has an empty why: {e!r}"
+                break
+            pairs.add((fr, to))
+    if problem:
+        errlog.err(f"freshness: lane {lane.get('name')} has a malformed known_gaps ({problem}); "
+                   f"ignoring it, every hole is reported")
+        return set()
+    return pairs
+
+
 def check_filename_period(lane, skips):
     """Age of the newest period an archive of dated files CLAIMS to cover, read from the filenames.
 
@@ -211,6 +247,16 @@ def check_filename_period(lane, skips):
     calibrate, and the threshold is conservative in the right direction, because an interior step
     has no availability lag in it. On a monthly archive 56 d cannot be reached without a period
     having been skipped, while the widest routine step observed on either card is 33 d.
+
+    KNOWN GAPS. A hole that can never be filled (that 2025-03 Halifax statement: no bank still
+    serves it, and the operator left it out of the 2026-12-14 upload) would otherwise breach hourly
+    for ever and teach the reader to skip exactly this clause. `known_gaps` on the lane,
+    `[{"from": "<basename>", "to": "<basename>", "why": "..."}]`, drops a hole from the report
+    only when BOTH basenames of the consecutive pair equal one entry. Deliberately nothing wider: no
+    date ranges, no wildcards, so a new hole, or a wider one that starts or ends at one of those
+    files (the next file going missing too), still breaches, and filing the missing period makes
+    the pair, and with it the exemption, stop existing. The tip clause is not affected. A malformed
+    value hides nothing; see known_gaps() (i-20261215-174255).
     """
     paths = expand(lane["glob"])
     if not paths:
@@ -232,8 +278,10 @@ def check_filename_period(lane, skips):
     newest, newest_in = periods[-1]
     # Sorted by period, so consecutive pairs are consecutive covered periods whatever order the
     # glob came back in, and whatever the two naming conventions do to lexical order.
+    declared = known_gaps(lane)
     holes = [f"{a_name} -> {b_name} ({(b - a) / HOUR / 24:.0f} d)"
-             for (a, a_name), (b, b_name) in zip(periods, periods[1:]) if (b - a) / HOUR > limit]
+             for (a, a_name), (b, b_name) in zip(periods, periods[1:])
+             if (b - a) / HOUR > limit and (a_name, b_name) not in declared]
     age = (time.time() - newest) / HOUR
     # Holes FIRST, then the tip: the incident row serves the record's first 300 chars (see
     # RECORD_MAX), and the hole is the clause a reader cannot get elsewhere, while "the archive
