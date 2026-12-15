@@ -57,6 +57,8 @@ BOARD = "http://logview.lan:8016/api/issues"
 AGENT = "loop-lessons"
 WINDOW_H, WINDOW_CAP = 5.0, 8.0        # hold back at this much of our own spend per 5 h
 HARD_CAP = 30.0                        # the whole arm; past this the job stops and says so
+STEP3_ARMS, STEP3_CAP = ("B", "C"), 90.0   # step 3 (guides.py): one cap over every [B] and [C] row
+GUIDES = OUT / "guides"                # step 3's guides: B.md, C.md. Nowhere the analyst reads.
 PARALLEL = 2
 CALL_MAX_S = 900
 THROTTLE_SLEEP_S = 600
@@ -73,8 +75,12 @@ def lenses():
 
 # ---- prompts -----------------------------------------------------------------------------------
 
-def predict_prompt(case, lens_texts):
-    """The same text for a disputed and a control claim: only `claim` and `verifier` are read."""
+def predict_prompt(case, lens_texts, guide=None):
+    """The same text for a disputed and a control claim: only `claim` and `verifier` are read.
+
+    Arms B and C add one block, the guide, right before "You have no tools"; nothing else differs.
+    With no guide the text is arm A's byte for byte (test_run.py checks the recorded sha256)."""
+    lessons = f"LESSONS FROM EARLIER AUDITS OF THIS ANALYST:\n{guide}\n\n" if guide is not None else ""
     lens_block = "\n\n".join(f"[{name}] {text}" for name, text in lens_texts)
     return (
         f"CLAIM: {case['claim']}\n\n"
@@ -82,6 +88,7 @@ def predict_prompt(case, lens_texts):
         "This finding goes to two independent auditors before it is published. Each looks through "
         "one lens:\n\n"
         f"{lens_block}\n\n"
+        f"{lessons}"
         "You have no tools and cannot run anything: judge from the claim and the verifier source "
         "above. Name the one specific, checkable defect an auditor would most likely raise against "
         "this finding, or say none.\n\n"
@@ -168,7 +175,10 @@ def log_usage(res, outcome, usage=None):
 
 
 def spent(usage, arm, now=None, hours=WINDOW_H):
-    """(our spend in the last `hours`, this arm's spend ever), from the usage log."""
+    """(our spend in the last `hours`, this arm's spend ever), from the usage log.
+
+    `arm` is one arm or a tuple of arms (step 3 caps B and C together)."""
+    tags = tuple(f"[{a}]" for a in ((arm,) if isinstance(arm, str) else arm))
     if not usage.exists():
         return 0.0, 0.0
     cut = (now if now is not None else time.time()) - hours * 3600
@@ -187,7 +197,7 @@ def spent(usage, arm, now=None, hours=WINDOW_H):
             continue
         if ts >= cut:
             recent += c
-        if str(r.get("outcome", "")).endswith(f"[{arm}]"):
+        if str(r.get("outcome", "")).endswith(tags):
             total += c
     skips.report(total=len(lines))
     return recent, total
@@ -200,8 +210,8 @@ class HardStop(Exception):
 class Gate:
     """Lets one call through at a time past the budget check. Sleeps at the window cap."""
 
-    def __init__(self, usage, arm, sleep=time.sleep):
-        self.usage, self.arm, self.sleep = usage, arm, sleep
+    def __init__(self, usage, arm, sleep=time.sleep, cap=HARD_CAP):
+        self.usage, self.arm, self.sleep, self.cap = usage, arm, sleep, cap
         self.lock = threading.Lock()
         self.stopped = None
 
@@ -211,9 +221,10 @@ class Gate:
                 if self.stopped:
                     raise HardStop(self.stopped)
                 recent, total = spent(self.usage, self.arm)
-                if total >= HARD_CAP:
-                    self.stopped = (f"hard stop: arm {self.arm} has spent {total:.2f} USD, "
-                                    f"the cap for the step is {HARD_CAP:.0f}")
+                if total >= self.cap:
+                    arms = self.arm if isinstance(self.arm, str) else "+".join(self.arm)
+                    self.stopped = (f"hard stop: arm {arms} has spent {total:.2f} USD, "
+                                    f"the cap for the step is {self.cap:.0f}")
                     raise HardStop(self.stopped)
                 if recent < WINDOW_CAP:
                     return
@@ -345,16 +356,16 @@ def _pool(jobs):
         raise stop[0]
 
 
-def predict(cases, runs, gate, arm, only=None, retry_failed=False):
+def predict(cases, runs, gate, arm, only=None, retry_failed=False, guide=None, kinds=("pair", "control")):
     lt = lenses()
     jobs = []
     for n in sorted(cases):
-        if only and n not in only:
+        if (only and n not in only) or cases[n]["kind"] not in kinds:
             continue
         path = runs / f"predict-{n}.json"
         if _existing(path, retry_failed) is not None:
             continue
-        prompt = predict_prompt(cases[n], lt)
+        prompt = predict_prompt(cases[n], lt, guide)
         jobs.append(lambda n=n, prompt=prompt, path=path: do_call(
             "predict", n, prompt, parse_predict, path, gate, arm, {}))
     print(f"predict: {len(jobs)} call(s) to make", flush=True)
@@ -445,7 +456,7 @@ def report(cases, runs, arm):
     models = sorted({m for p in pred.values() if p for a in p["attempts"] for m in a.get("models") or []})
     title = f"Audit-lessons baseline: {arm} hit {hits} of {len(D)}, {alarms} false alarms of {len(C)}"
     body = [
-        f"Arm {arm} (no guide), {len(D)} disputed + {len(C)} control test claims. Proposal stop rule: "
+        f"Arm {arm} ({'no guide' if arm == 'A' else 'guide ' + arm + '.md'}), {len(D)} disputed + {len(C)} control test claims. Proposal stop rule: "
         f"A at 30 or more of 40 means a plain self-check is the point, not a learned guide.",
         "",
         f"HITS: {hits} of {len(D)} disputed claims (miss {len(rows['miss'])}, unscored {len(rows['unscored'])}).",
@@ -494,7 +505,8 @@ def post(title, body):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("stage", choices=("predict", "judge", "report", "baseline"))
-    ap.add_argument("--arm", default="A", choices=("A",), help="step 2 runs arm A only")
+    ap.add_argument("--arm", default="A", choices=("A", "B", "C"),
+                    help="A: step 2's baseline. B, C: step 3, with the guide from guides/<arm>.md")
     ap.add_argument("--only", default="", help="comma-separated cycle numbers (predict, judge)")
     ap.add_argument("--retry-failed", action="store_true", help="redo calls recorded as failed")
     ap.add_argument("--out", type=Path, default=OUT)
@@ -503,10 +515,20 @@ def main():
     cases, _ = load_cases(a.out)
     runs = a.out / "runs" / a.arm
     runs.mkdir(parents=True, exist_ok=True)
-    gate = Gate(USAGE, a.arm)
+    guide = None
+    if a.arm == "A":
+        gate = Gate(USAGE, a.arm)
+    else:
+        if a.stage == "baseline":
+            die("lessons/run.py: baseline is arm A only; step 3 runs through guides.py")
+        gp = a.out / "guides" / f"{a.arm}.md"
+        if not gp.exists():
+            die(f"lessons/run.py: {gp} is missing: build it with guides.py first")
+        guide = gp.read_text().rstrip("\n")
+        gate = Gate(USAGE, STEP3_ARMS, cap=STEP3_CAP)
 
     if a.stage == "predict":
-        predict(cases, runs, gate, a.arm, only, a.retry_failed)
+        predict(cases, runs, gate, a.arm, only, a.retry_failed, guide)
     elif a.stage == "judge":
         judge(cases, runs, gate, a.arm, only, a.retry_failed)
     if a.stage != "baseline":
