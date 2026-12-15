@@ -3,7 +3,7 @@
 merge prompt, the guide block is the only change to the predict prompt (arm A's prompt is
 unchanged, checked against the sha256 recorded in runs/A where that exists, i.e. on claude-loop),
 replies that cannot be read are failures, the cap is enforced without cutting text, the joint
-B+C hard stop, McNemar and the report. No model is called; only a temp dir is written.
+B+C hard stop, McNemar and the report (no guide text on the board). No model is called; only a temp dir is written.
 
     python3 services/loop/lessons/test_guides.py
 """
@@ -200,6 +200,26 @@ check("B header: date, cutoff, written / accepted", ("cutoff cycle 999" in h, "w
 check("C header fits the 120 allowed", len(guides.header("C")) <= 120, True)
 check("rendered guide", guides.guide_text("B", [{"when": "a claim counts rows", "check": "the source"}], "H"),
       "H\n1. When a claim counts rows\n   Check: the source\n")
+
+# ---- the report: no guide text on the board -----------------------------------------------------
+# The board is read by the analyst, and the guides are kept from it: report() names each guide's
+# length and sha256, never its text.
+ro = tmp / "report"
+for d in ("guides/work", "runs/A", "runs/B", "runs/C"):
+    (ro / d).mkdir(parents=True)
+SENTINEL = "GUIDE-SENTINEL-7f3a"
+(ro / "guides" / "B.md").write_text(f"H\n1. When {SENTINEL}\n   Check: it\n")
+(ro / "guides" / "C.md").write_text("H\n1. When c\n   Check: d\n")
+(ro / "split.json").write_text(json.dumps({"test_disputed": [1001], "test_control": [1002], "train": [],
+                                           "lowest_test_n": 1001}))
+(ro / "cases.jsonl").write_text(json.dumps(dict(pair, n=1001, claim="X holds", m=1002, lenses=["check"])) + "\n"
+                                + json.dumps({"kind": "control", "n": 1002, "claim": "Y", "verifier": "V"}) + "\n")
+rt = {"accepted": [(1, {})] * 20, "learn_ok": 20, "pairs": 20, "written": 20, "zero_item_pairs": 0,
+      "reasons": {"accepted": 20}, "learn_failed": [], "review_failed": [], "learn_missing": [],
+      "review_missing": []}
+_, rbody, _ = guides.report(ro, {}, rt, note="probe")
+check("report: guide B is on the board by length and sha256", "GUIDE B (" in rbody and "sha256" in rbody, True)
+check("report: guide B's text is not on the board", SENTINEL in rbody, False)
 
 print("\n%d/%d passed" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)
