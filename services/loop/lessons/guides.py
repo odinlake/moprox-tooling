@@ -33,6 +33,7 @@ every prompt builder checks its case again. Guides and outputs stay under
 """
 import argparse
 import datetime
+import hashlib
 import json
 import math
 import sys
@@ -526,8 +527,9 @@ def report(out, train, t, note=None):
     for a in ("B", "C"):
         gp = out / "guides" / f"{a}.md"
         g = gp.read_text() if gp.exists() else None
-        body += [f"GUIDE {a} ({len(g)} characters):" if g else f"GUIDE {a}:",
-                 g.rstrip("\n") if g else "(not built)", ""]
+        # Length and hash only: the board is read by the analyst, and the guides are kept from it.
+        body += [f"GUIDE {a} ({len(g)} characters, sha256 {hashlib.sha256(g.encode()).hexdigest()}, "
+                 f"text withheld: read {gp} on claude-loop)" if g else f"GUIDE {a}: (not built)", ""]
     body += spend_lines(out / "guides" / "work", R)
     models = sorted({m for f in list((out / "guides" / "work").glob("*.json")) + list((R / "B").glob("*.json"))
                      + list((R / "C").glob("*.json")) for a in json.loads(f.read_text())["attempts"]
