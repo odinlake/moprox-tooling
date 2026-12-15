@@ -524,8 +524,9 @@ def report(out, train, t, note=None):
     body.append("")
     for a in ("B", "C"):
         gp = out / "guides" / f"{a}.md"
-        body += [f"GUIDE {a} ({len(gp.read_text())} characters):", gp.read_text().rstrip("\n")
-                 if gp.exists() else "(not built)", ""]
+        g = gp.read_text() if gp.exists() else None
+        body += [f"GUIDE {a} ({len(g)} characters):" if g else f"GUIDE {a}:",
+                 g.rstrip("\n") if g else "(not built)", ""]
     body += spend_lines(out / "guides" / "work", R)
     models = sorted({m for f in list((out / "guides" / "work").glob("*.json")) + list((R / "B").glob("*.json"))
                      + list((R / "C").glob("*.json")) for a in json.loads(f.read_text())["attempts"]
