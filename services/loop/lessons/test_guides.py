@@ -139,7 +139,10 @@ items = guides.merge("B", entries, work, gate)
 check("20 entries: 3 groups, then one final merge", (len(calls), sorted(p.name for p in work.glob("merge-*"))),
       (4, ["merge-B-r1-g0.json", "merge-B-r1-g1.json", "merge-B-r1-g2.json", "merge-B-r2-g0.json"]))
 check("only the final merge is told the cap", ["final list" in p for p in calls], [False, False, False, True])
-check("groups are taken in order", ("[e0]" in calls[0] and "[e7]" in calls[0] and "[e8]" in calls[1]), True)
+g0 = next(p for p in calls if "[e0]" in p)
+check("groups are taken in order (threads may run them in any order)",
+      ("[e7]" in g0, "[e8]" in g0, any("[e8]" in p and "[e15]" in p and "[e16]" not in p for p in calls)),
+      (True, False, True))
 calls.clear()
 guides.merge("B", entries, work, gate)
 check("a rerun reuses every finished group", len(calls), 0)
