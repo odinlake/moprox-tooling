@@ -96,6 +96,12 @@ compacted carried every closed topic forward, which cost context on every step a
 off topic. Nothing is lost: the old transcript stays on disk and in the thread archive. A fresh
 start is a new registration, so dev no longer needs the weekly `moprox-dev-cycle@dev.timer`
 (disabled). On demand: `sudo /usr/local/bin/moprox-dev-fresh dev --now`.
+"Active" means the newest `user`/`assistant` row in the transcript is under 20 minutes old, and
+"nothing said since the last fresh start" means no such row later than 15 minutes after the
+`dev.fresh-done` stamp (the handoff's own opening turn lands inside that window). Not the file's
+mtime: the running claude process re-touches its transcript hourly without writing (2026-12-15),
+which refused every firing of the first night. A transcript with no readable message timestamp is
+never restarted. Tests: `bash services/sessions/tests/test_fresh.sh`.
 
 **Fresh-start triggers** (all logged to the PTY log as `moprox-dev-launch <id>: fresh session … (<reason>)`):
 no pointer · pointer isn't a UUID · transcript missing · transcript > 200 MiB · transcript untouched > 90 d
