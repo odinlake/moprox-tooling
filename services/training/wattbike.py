@@ -12,12 +12,20 @@ Two timeouts, deliberately different:
           finishes and lands on disk after coach has gone ahead without it; the next ride (or any
           rerun) picks the data up regardless, since the fetcher skips what it already has.
 
+WHERE THE KEYS COME FROM (devq, 2026-12-15). On 2026-12-14 hub.wattbike.com became a new web app
+(OAuth, v2.api.wattbike.com) and main.bundle.js now returns its HTML shell, so the Parse keys are no
+longer published. The old api.wattbike.com/v2 still answers to the old keys and still receives
+rides, so _keys() reads them from env or a key file (KEYFILE, ~/.config/claude-dev/wattbike-parse.json,
+mode 600, taken once from the Wayback copy of the old bundle); the bundle is only the last resort.
+If the old API refuses the pinned keys, the move to the new API is due. The history below is how it
+worked until then.
+
 THE PULL NEEDS NO CREDENTIAL (analyst, 2026-10-04). Until today this module shelled out to the
 webscout box over ssh+sudo+xvfb to drive a headed Playwright browser holding a Hub login, and the
 result was rsynced back. That path pulled the 2026-09-25 ride and then failed on every ride after
 it: 09-28, 09-29, 09-30 and 10-02 were all still missing from private-data/wattbike this morning.
-It was never necessary. hub.wattbike.com/main.bundle.js serves `parse:{appId,jsKey,apiUrl}` to
-anonymous visitors; a Parse query signed with those keys lists the user's RideSessions; and the
+It was never necessary. hub.wattbike.com/main.bundle.js served `parse:{appId,jsKey,apiUrl}` to
+anonymous visitors (until 2026-12-14, see above); a Parse query signed with those keys lists the user's RideSessions; and the
 processed per-second files are served unauthenticated from v2/files/<userObjectId>_<id>.<ext>. The
 one ride the browser route did land refetches BYTE-IDENTICAL over this route (.wbs sha256
 63bcf96e..., 2857937 B), so nothing is given up by dropping the browser.
@@ -51,6 +59,8 @@ REMOTE = ("sudo -u webscout env HOME=/opt/webscout "
 BUNDLE = os.environ.get("WATTBIKE_BUNDLE", "https://hub.wattbike.com/main.bundle.js")
 KEYS_RE = re.compile(r'parse:\s*\{[^}]*?appId:\s*"([A-Za-z0-9]+)"[^}]*?jsKey:\s*"([^"]+)"'
                      r'[^}]*?apiUrl:\s*"([^"]+)"', re.S)
+KEYFILE = Path(os.environ.get("WATTBIKE_KEYFILE",
+                             str(Path.home() / ".config/claude-dev/wattbike-parse.json")))
 UA = {"User-Agent": "Mozilla/5.0"}
 HTTP_S = 60
 LIMIT  = 200                                                # the Hub's own page cap, not ours
@@ -401,6 +411,34 @@ def _sweep_tmps(dest):
                     % (p.name, st.st_size, (now - st.st_mtime) / 60.0))
 
 
+def _keys():
+    """The Parse (appId, jsKey, apiUrl, source) for the old api.wattbike.com/v2.
+
+    Order: env WATTBIKE_PARSE_APP / WATTBIKE_PARSE_JSKEY / WATTBIKE_API if all are set; else the
+    key file KEYFILE; else the Hub bundle, as before 2026-12-14. The bundle leg is kept last so a
+    store bootstrapped elsewhere still works if Wattbike ever serves it again.
+    """
+    env = [os.environ.get(k) for k in ("WATTBIKE_PARSE_APP", "WATTBIKE_PARSE_JSKEY", "WATTBIKE_API")]
+    if all(env):
+        return env[0], env[1], env[2], "env"
+    if KEYFILE.exists():
+        try:
+            k = json.loads(KEYFILE.read_text())
+            return k["appId"], k["jsKey"], k["apiUrl"], str(KEYFILE)
+        except (ValueError, KeyError, TypeError) as e:
+            raise RuntimeError("key file %s is unreadable: %s: %s" % (KEYFILE, type(e).__name__, e))
+    st, raw = _get(BUNDLE)
+    text = raw.decode("utf-8", "replace")
+    m = KEYS_RE.search(text) if st == 200 else None
+    if m:
+        return m.group(1), m.group(2), m.group(3), "bundle"
+    if st == 200 and text.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):
+        raise RuntimeError("%s returned the Hub's HTML shell (%d bytes), not a JS bundle, and "
+                           "there is no key file at %s" % (BUNDLE, len(raw), KEYFILE))
+    raise RuntimeError("bundle no longer exposes parse:{appId,jsKey,apiUrl} (HTTP %s) and there "
+                       "is no key file at %s" % (st, KEYFILE))
+
+
 def pull(dest=None):
     """Fetch every session for the stored user and every sessionData file we do not hold.
 
@@ -416,13 +454,13 @@ def pull(dest=None):
     if not uid:
         raise RuntimeError("no user objectId: %s/sessions.json is absent or empty and "
                            "WATTBIKE_USER_ID is unset" % dest)
-    st, raw = _get(BUNDLE)
-    m = KEYS_RE.search(raw.decode("utf-8", "replace")) if st == 200 else None
-    if not m:
-        raise RuntimeError("bundle no longer exposes parse:{appId,jsKey,apiUrl} (HTTP %s)" % st)
-    app, jsk, api = m.groups()
+    app, jsk, api, src = _keys()
     st, rows = _query(api, app, jsk,
                       {"user": {"__type": "Pointer", "className": "_User", "objectId": uid}})
+    if st in (401, 403) and src != "bundle":
+        raise RuntimeError("the old Parse API (%s) refused the pinned keys from %s with HTTP %s: "
+                           "Wattbike has closed it or rotated the keys. The next step is the new "
+                           "API (v2.api.wattbike.com, OAuth login)" % (api, src, st))
     if st != 200 or not rows:
         raise RuntimeError("RideSession query returned HTTP %s with %s results"
                            % (st, 0 if not rows else len(rows)))
