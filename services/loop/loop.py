@@ -1535,12 +1535,18 @@ def open_issues():
                 "queue, or from the findings block below.")
     out = []
     for i in rows:
+        # The note is the latest event's, served whole, and opens with the verdict: take its head.
+        by = f" (by {i.get('by')})" if i.get("by") else ""
         out.append(f"- [{i.get('id')}] owner={i.get('owner') or '?'} · {_clip(i.get('title'), 140)}"
                    + (f"\n    next: {_clip(i.get('next_step'), 200)}" if i.get("next_step") else "")
-                   + (f"\n    {_clip(i.get('body'), 400)}" if i.get("body") else ""))
+                   + (f"\n    {_clip(i.get('body'), 400)}" if i.get("body") else "")
+                   + (f"\n    latest note{by}: {_clip(i.get('note'), 600)}" if i.get("note") else ""))
     return ("\n\nOPEN ISSUES (mo.lan/issues, filed by a human or an agent, and closed only "
             "deliberately):\n" + "\n".join(out)
-            + "\nAn issue with owner=operator is NOT yours to close: it needs a decision, a "
+            + "\nBody and note above are shown only in part (the first 400 and 600 characters); "
+              "the note is the newer of the two, and list_issues serves both in full, so read the "
+              "whole issue before acting on it or updating it."
+              "\nAn issue with owner=operator is NOT yours to close: it needs a decision, a "
               "credential or a hand on a physical device. You may still do the part of it "
               "that is code. Say which part you did and what remains."
               "\nWhen YOU file one (pass by=<your agent name>): owner=dev for a fix you understand "
