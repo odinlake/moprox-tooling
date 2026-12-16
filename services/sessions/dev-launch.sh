@@ -244,13 +244,24 @@ if [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOFF_
     # rollover, which is precisely the baggage this start exists to drop. Start with none.
     [ "$nightly" = 1 ] && : > "$HANDOFF_FILE"
   fi
+  # The weekly recycle FORKED the thread, so the operator's working rules rode along in context. A
+  # nightly fresh start keeps only a 24 h note, and those rules then sat unread in a memory fact: on
+  # 2026-12-16 the first fresh sessions handed him PRs to merge, which he forbade months ago. So the
+  # standing rules fact goes into every fresh start whole.
+  standing_rules() {
+    local f="${MOPROX_DEV_RULES_FACT:-/home/mikael/projects/moprox-memory/dev-working-preferences.md}"
+    [ -s "$f" ] || return 0
+    printf '\n---- STANDING RULES (operator, always apply) ----\n'
+    awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' "$f"
+  }
   if [ -s "$HANDOFF_FILE" ] && [ "$nightly" = 1 ]; then
     # No recap to the operator: this happens every night and he does not want a morning message
     # about it. One line, so the app shows the session is up.
     set -- "This is a scheduled fresh start of your session (previous thread $old_sid). It is deliberate: closed topics are not carried over. The note below lists ONLY work left unfinished in the last day; it is not a to-do list of older items and you must not go looking for more. Reply with exactly one short line saying the session is fresh and how many unfinished items it carries, run no tools, and wait for the operator. If he later refers to something that is not in your context, look it up (topics, then thread-search) rather than asking him to repeat it.
 
 ---- UNFINISHED FROM THE LAST DAY ----
-$(cat "$HANDOFF_FILE")"
+$(cat "$HANDOFF_FILE")
+$(standing_rules)"
   elif [ -s "$HANDOFF_FILE" ]; then
     set -- "Your previous thread ($old_sid) rolled over: $reason. This is a fresh session, and the HANDOFF below was distilled from that thread's transcript. Read it, give the operator a 3-6 bullet recap of where things stand ending with the single most useful next step, then continue from there. Do not treat it as complete: verify anything you act on.
 
