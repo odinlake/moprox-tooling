@@ -138,9 +138,16 @@ case("footer: one line, counts the unindexed facts, does not send the reader to 
 # --- high overflows and the bytes left over would fit a small normal fact: it is not admitted
 O = {"h-short": ("high", 20, "2026-01-01"), "h-long": ("high", 200, "2026-01-01"),
      "n-tiny": ("normal", 0, "2026-12-01")}
-r, rows, errs = run(store(O, hot=["n-tiny"]), budget=200)     # h-short 100 B, 100 B left, n-tiny 80 B
+d = store(O, hot=["n-tiny"])
+r, rows, errs = run(d, budget=200)                            # h-short 100 B, 100 B left, n-tiny 80 B
 case("overflow: leftover bytes are not spent on a normal row",
      (rows, "1 high dropped: h-long" in r.stdout, len(errs)), (["h-short"], True, 1))
+# the err reaches the journal; the index itself must not pass a dropped high fact off as normal/low
+heads = [l for l in (d / "MEMORY.md").read_text().splitlines() if l.startswith("## ")]
+case("overflow: the index names the dropped high fact, and counts only the one normal fact as normal/low",
+     ([re.search(r"\((\d+) more facts at normal/low", l).group(1) for l in heads if "more facts" in l],
+      [bool(re.search(r"h-long.*\(h-long\.md\)", l)) for l in heads if "MEMORY_BUDGET" in l]),
+     (["1"], [True]))
 
 # --- no state file is written, and one that is already there is neither read nor rewritten
 d = store(N)

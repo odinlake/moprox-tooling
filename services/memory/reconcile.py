@@ -213,9 +213,17 @@ def main():
         for f in sorted(scopes[sc], key=lambda x: x["name"]):
             out.append(f"- [{f['name']}]({f['file']}) — {f['desc']} {glyphs(f)}".rstrip())
         out.append("")
-    if cold:
-        out.append(f"## Not indexed ({len(cold)} more facts at normal/low salience: grep this directory "
-                   f"by name or topic; CHANGES.md lists the newest)")
+    if dropped_high:
+        # A high fact the budget refused is cold too, so the footer below would count it as one of
+        # the facts "at normal/low salience" -- false of the one row a reader most needs to go and
+        # read. Named here without its description, which is the byte cost that did not fit.
+        out.append(f"## Over MEMORY_BUDGET ({len(dropped_high)} high fact(s) left out of the index above, "
+                   "read them directly): "
+                   + ", ".join(f"[{f['name']}]({f['file']})" for f in dropped_high))
+        out.append("")
+    if len(cold) - len(dropped_high):
+        out.append(f"## Not indexed ({len(cold) - len(dropped_high)} more facts at normal/low salience: "
+                   f"grep this directory by name or topic; CHANGES.md lists the newest)")
         out.append("")
     idx = "\n".join(out).rstrip() + "\n"
 
