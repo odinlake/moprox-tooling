@@ -1544,7 +1544,7 @@ def open_issues():
     return ("\n\nOPEN ISSUES (mo.lan/issues, filed by a human or an agent, and closed only "
             "deliberately):\n" + "\n".join(out)
             + "\nBody and note above are shown only in part (the first 400 and 600 characters); "
-              "the note is the newer of the two, and list_issues serves both in full, so read the "
+              "the note is the newer of the two, and get_issue(id) serves both in full, so read the "
               "whole issue before acting on it or updating it."
               "\nAn issue with owner=operator is NOT yours to close: it needs a decision, a "
               "credential or a hand on a physical device. You may still do the part of it "

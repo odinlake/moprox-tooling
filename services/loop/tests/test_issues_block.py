@@ -69,7 +69,7 @@ i3 = b.split("[i-3]")[1]
 check("N3  an issue with no note has no note line", "latest note" not in i3)
 check("N4  the closing sentence is there",
       "Body and note above are shown only in part (the first 400 and 600 characters)" in b
-      and "list_issues serves both in full" in b)
+      and "get_issue(id) serves both in full" in b)
 # ANTI-VACUITY: the fields the old block read must still be there
 check("N5  the body is still a 400-char head",
       "    " + "b" * 399 + "…" in lines)
