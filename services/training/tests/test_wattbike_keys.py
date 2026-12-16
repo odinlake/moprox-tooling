@@ -1,4 +1,8 @@
-"""_keys(): env wins, the key file next, and an HTML bundle answer says so. No network."""
+"""_keys(): env wins, the key file next, and an HTML bundle answer says so. No network.
+
+Also pull()'s reading of a refusal: a 401/403 on PINNED keys is the old Parse API closing, and the
+same code on keys read live from the bundle is not.
+"""
 import json, os, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -46,4 +50,32 @@ try:
     w._keys(); raise AssertionError("expected RuntimeError")
 except RuntimeError as e:
     assert "unreadable" in str(e), e
+
+# 6. pull(): a refusal of keys that were PINNED (env or key file) says the old API is closed and
+#    names the next step. This is the branch the 2026-12-14 bundle loss makes likely; nothing
+#    else in the repo enters pull(), so without this the diagnostic can be deleted silently.
+w._user_id = lambda: "U1"
+w._keys = lambda: ("A2", "J2", "https://f.example/v2", str(w.KEYFILE))
+asked = []
+def refuse(api, app, jsk, where, st=403):
+    asked.append((api, app, jsk))
+    return st, None
+w._query = refuse
+try:
+    w.pull(tmp / "store"); raise AssertionError("expected RuntimeError")
+except RuntimeError as e:
+    assert "refused the pinned keys" in str(e), e
+    assert str(w.KEYFILE) in str(e) and "403" in str(e), e
+    assert "v2.api.wattbike.com" in str(e), e
+assert asked == [("https://f.example/v2", "A2", "J2")], asked
+
+# 7. the same refusal on keys read live from the bundle is NOT that diagnosis: the bundle answered,
+#    so the claim "Wattbike closed the old API" is unearned and the generic query error stands.
+w._keys = lambda: ("A1", "J1", "https://b.example/v2", "bundle")
+w._query = lambda api, app, jsk, where: (401, None)
+try:
+    w.pull(tmp / "store"); raise AssertionError("expected RuntimeError")
+except RuntimeError as e:
+    assert "refused the pinned keys" not in str(e), e
+    assert "RideSession query returned HTTP 401" in str(e), e
 print("ok")
