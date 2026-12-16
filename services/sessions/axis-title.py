@@ -6,8 +6,11 @@ the "MX" prefix on it so an estate chat is recognisable in a session list that a
 claude.ai sessions. Claude Code's own auto-title cannot take a prefix, and an explicit title (--name,
 /rename, a hook's sessionTitle) replaces it outright, so the hook has to supply the topic as well.
 
-Runs on the first prompt only: Claude Code passes `session_title` once a custom title is set, and a
-title the operator chose later in the app is never overwritten. The topic comes from a short Haiku
+Runs on the first prompt only. Claude Code passes `session_title` once a custom title is set, but NOT
+after a resume (an Axis restart, a scheduled reminder firing into the chat): with only that check the
+hook retitled long chats from whatever message came next (operator, 2026-12-16: the Sweden chat
+became "MX Hazardous Waste Collection Reminder"). So the transcript is checked too: a chat that
+already has a title, or already has a reply, is never retitled. The topic comes from a short Haiku
 call; if that fails, the first words of the prompt stand in, so a chat is never left untitled.
 """
 import json, os, subprocess, sys
@@ -43,6 +46,18 @@ def topic(prompt):
     return first_words(prompt)
 
 
+def already_underway(transcript_path):
+    """True if the transcript already holds a title or an assistant reply."""
+    try:
+        with open(transcript_path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"customTitle"' in line or '"type":"assistant"' in line:
+                    return True
+    except (OSError, TypeError):
+        return False
+    return False
+
+
 def main():
     try:
         ev = json.load(sys.stdin)
@@ -50,6 +65,8 @@ def main():
         errlog.err("axis-title: unreadable hook input, chat left untitled", exc)
         return 0
     if ev.get("session_title") or not (ev.get("prompt") or "").strip():
+        return 0
+    if already_underway(ev.get("transcript_path")):
         return 0
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                              "sessionTitle": "MX " + topic(ev["prompt"])}}))
