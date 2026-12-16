@@ -142,7 +142,19 @@ def main():
             if ag and ag not in fct["agents"]: fct["agents"].append(ag)
             if e.get("ts"): fct["last_used"] = max(fct["last_used"], e["ts"])
             if e.get("scope"): fct["scope"] = e["scope"]
-            if e.get("salience"): fct["salience"] = e["salience"]
+            # `salience` is deliberately NOT folded back from the journal. Hot membership is the
+            # fact file's curated `salience:` alone -- this module's docstring, README.md's design
+            # note 2 and the comment at the tier build all say so -- and until 2026-12-16 a journal
+            # row silently overrode it. Which row won was `sorted(os.listdir(jdir))` FILENAME order,
+            # not recency (moprox-memory/memory-fold-salience-last-wins), so an agent whose journal
+            # sorts late reverted a later demotion by one that sorts early. Live cost:
+            # august-agents-project reads `normal` in its file AND in its newest row
+            # (steward.jsonl, 2026-08-25, "salience high -> normal") yet stayed in the tier, which
+            # is the 481 B that put it 87 B over MEMORY_BUDGET and made claude-dev err every 10 min
+            # from 2026-12-16T16:00:11Z asking someone to demote a fact already demoted -- an act
+            # that could not take effect, because this line is what discarded it. Ordering the fold
+            # by `ts` only moves the victim (i-20261216-161521). PROTOCOL.md still asks agents for
+            # `salience` in the row: there it is audit trail and CHANGES.md, not a vote on the index.
             if e.get("supersedes"): fct["supersedes"] = e["supersedes"]
 
     # 2) supersession + 3) TTL expiry -> archive (kept, not deleted)
