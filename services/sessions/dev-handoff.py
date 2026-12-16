@@ -57,6 +57,10 @@ omitted). Do NOT use any tools: answer from the transcript alone. Markdown, ters
 Only work the operator asked for that is NOT finished, or that you said you would check later, each
 with the concrete identifiers needed to pick it up (paths, PR numbers, unit names, dates). If
 everything was finished, write "Nothing in progress." and stop there for this section.
+An open pull request of yours is never "waiting on the operator to merge": the operator's standing
+rule is that you merge and deploy your own finished work yourself, without asking. List such a PR as
+YOUR next step ("merge and deploy PR #N"); only steps that truly need his hands (running a command
+on a box you cannot reach, a decision, a device) are his.
 ## Instructions given in the last day that still apply
 Only standing instructions the operator gave in this window (how to work, what not to do). Not
 decisions about finished work. Omit the section if there were none.
