@@ -121,7 +121,16 @@ def run_one(root, rel, env):
         out = out.decode(errors="replace") if isinstance(out, bytes) else out
         return "FAIL", f"timed out after {TIMEOUT_S} s\n" + tail(out)
     if p.returncode != 0:
-        return "FAIL", f"exit {p.returncode}\n" + tail(p.stdout)
+        # run_all puts only the FIRST line of this detail on the err record and prints the rest at
+        # info, so `exit 1` alone meant the one line that reaches `search_logs(priority=3)` and the
+        # incident queue named no cause -- a file dying on an import was indistinguishable there
+        # from a failed assertion. Measured on claude-loop, where services/forward/tests/
+        # test_interval_gates.py and test_polar_stored_at.py both exit 1 on an absent
+        # telegramify_markdown. The child's last non-empty line is where the default excepthook
+        # leaves the exception, and the full tail below is unchanged.
+        last = next((l.strip() for l in reversed(p.stdout.splitlines()) if l.strip()), "")
+        return "FAIL", (f"exit {p.returncode}" + (f": {last[:200]}" if last else "")
+                        + "\n" + tail(p.stdout))
     if re.search(r"^Ran 0 tests", p.stdout, re.M) or re.search(r"^called 0 test function", p.stdout, re.M):
         return "EMPTY", "exit 0, ran 0 tests"
     skips = len(re.findall(r"^SKIP\b", p.stdout, re.M))
