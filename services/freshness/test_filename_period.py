@@ -42,13 +42,13 @@ shipped = next(l for l in lanes if l["name"] == "statements-halifax")
 case("shipped lane is filename_period", shipped["kind"], "filename_period")
 
 
-def at(stamp, lane):
+def at(stamp, lane, skips=None):
     """The lane's detail with the clock at `stamp` (YYYY-MM-DD, UTC noon)."""
     y, m, d = map(int, stamp.split("-"))
     real = check.time.time
     check.time.time = lambda: calendar.timegm((y, m, d, 12, 0, 0))
     try:
-        return check.check_filename_period(lane, set())
+        return check.check_filename_period(lane, set() if skips is None else skips)
     finally:
         check.time.time = real
 
@@ -139,6 +139,20 @@ with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / f"{d}.pdf").touch()
     detail = at("2026-07-20", dict(shipped, glob=f"{tmp}/*.pdf"))
     case("known gap widened: breaches", "2025-02-03.pdf -> 2025-05-04.pdf (90 d)" in (detail or ""), True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    # 2026-04-05.pdf is filed, misnamed 2026-04-31 — date-SHAPED, no real date. The detail it
+    # leaves is byte-identical to the archive that really never filed that period, so the skip is
+    # the whole difference between "go and get April" and "rename a file".
+    for d in HALIFAX:
+        (Path(tmp) / f"{'2026-04-31' if d == '2026-04-05' else d}.pdf").touch()
+    skips = set()
+    detail = at("2026-07-20", dict(shipped, glob=f"{tmp}/*.pdf"), skips)
+    case("unreal date: counted as a member the lane cannot read",
+         sorted(str(e) for e in skips),
+         ["2026-04-31.pdf names a period 2026-04-31 that is not a real date"])
+    case("unreal date: the hole it leaves is still reported",
+         "2026-03-03.pdf -> 2026-05-03.pdf (61 d)" in (detail or ""), True)
 
 case("DETAIL_SEP is not breach_message's separator", " | " in check.DETAIL_SEP, False)
 

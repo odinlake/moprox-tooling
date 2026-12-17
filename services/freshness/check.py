@@ -231,9 +231,16 @@ def check_filename_period(lane, skips):
     2819.6 h (Amex) and 2219.6 h (Halifax) old at that moment, and neither card had gained a file in
     over three months. Same hazard check_json_stamp names, one step worse.
 
-    A matching file whose basename carries no YYYY-MM-DD is counted into `skips` rather than
+    A matching file the lane cannot read a period out of is counted into `skips` rather than
     ignored: it is a member of the archive this lane cannot see, and if it is the only one the lane
-    breaches below on `newest is None`.
+    breaches below on `newest is None`. Both ways of being unreadable count — no YYYY-MM-DD in the
+    basename at all, and one that is date-SHAPED but is no real date (`2026-04-31.pdf`, a 31st of
+    April). The second matters more than the first, because it is the one nobody spots by eye, and
+    because dropping it leaves the detail BYTE-IDENTICAL to the archive that really is missing that
+    period: the hole either side of the dropped file is reported as "a period the archive never
+    filed" when the statement is in fact filed and misnamed, or, if the dropped file is the tip,
+    the tip clause names the second-newest period as the newest. The skip is the only surface that
+    distinguishes those from a genuine hole.
 
     THE TIP IS NOT THE ARCHIVE. Reducing the periods to max() answers "has the archive grown",
     which says nothing about its body: an archive with any number of missing middle periods reads
@@ -270,6 +277,9 @@ def check_filename_period(lane, skips):
         t = parse_ts(max(found))
         if t is not None:
             periods.append((t, os.path.basename(p)))
+        else:
+            skips.add(ValueError(f"{os.path.basename(p)} names a period {max(found)} that is not "
+                                 f"a real date"))
     if not periods:
         return (f"no usable YYYY-MM-DD period in the name of any of {len(paths)} file(s) "
                 f"matching {lane['glob']}")
