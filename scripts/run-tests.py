@@ -13,7 +13,8 @@ One line per file:
     PASS    exit 0
     SKIP n  exit 0, but n of its sections said "SKIP ..." (or unittest skipped n). Not a silent
             pass: a host where a section cannot run is not a host where it was checked.
-    FAIL    non-zero exit or timeout; the last lines of its output follow
+    FAIL    non-zero exit, timeout, or a file this script cannot even parse; the last lines of
+            its output follow
     EMPTY   exit 0 without running a single test, which is a red result, not a green one
     EXCL    on the EXCLUDE list below, not run; the reason is printed
 Exit 1 if anything is FAIL or EMPTY, or if the arguments matched no test file at all.
@@ -99,7 +100,16 @@ def run_one(root, rel, env):
     if rel.endswith(".sh"):
         cmd = ["bash", rel]
     else:
-        kind = shape(path)
+        try:
+            kind = shape(path)
+        except Exception as exc:
+            # A file this script cannot read is a red FILE, not a dead RUN. Letting the
+            # SyntaxError/UnicodeDecodeError escape to run_all ends the sweep at the first such
+            # file: every later file goes untested, the summary line never prints, nothing says
+            # which files were skipped, and the traceback is un-prefixed stderr that journald
+            # files at PRIORITY=6 (the trap errlog.die documents) -- so the only err record left
+            # is systemd's generic "Failed to start". Reported here, it is one FAIL among many.
+            return "FAIL", f"cannot be parsed: {type(exc).__name__}: {exc}"
         if kind == "empty":
             return "EMPTY", "no __main__ block, no test_* function and no top-level statement"
         cmd = [sys.executable, rel] if kind == "script" else [sys.executable, __file__, "--call", rel]
