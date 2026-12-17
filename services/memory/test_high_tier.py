@@ -14,6 +14,9 @@ Below high nothing is indexed (i-20261206-211411). normal/low used to fill the b
 ranked with the same incumbency bonus: 8 slots for ~550 facts, frozen, and closed without a word as
 high grew. So: a normal fact is not indexed whether or not a state file names it, however large the
 budget, and not into the bytes an overflowing high tier leaves over; no state file is written.
+
+And the journal does not vote on membership (i-20261216-161521): a row claiming a salience neither
+promotes nor demotes, while the same row's agent is still folded back into the fact file.
 """
 import json
 import os
@@ -35,8 +38,9 @@ def case(name, got, want):
     print(("ok   " if ok else "FAIL ") + f"{name}: got {got!r} want {want!r}")
 
 
-def store(facts, hot=None):
-    """facts: {name: (salience, desc_len, last_used)}. hot: names for the state file, or None."""
+def store(facts, hot=None, journal=None):
+    """facts: {name: (salience, desc_len, last_used)}. hot: names for the state file, or None.
+    journal: {filename: [row, ...]} written under journals/, as the agents append them."""
     d = Path(tempfile.mkdtemp(prefix="reconcile-test-"))
     atexit.register(shutil.rmtree, d, ignore_errors=True)   # best-effort cleanup of a temp store
     for name, (sal, n, used) in facts.items():
@@ -45,6 +49,9 @@ def store(facts, hot=None):
             f"  scope: global\n  salience: {sal}\n  last_used: {used}\n---\n\nbody\n")
     if hot is not None:
         (d / ".reconcile-state.json").write_text(json.dumps({"hot": sorted(hot)}))
+    for fname, rows in (journal or {}).items():
+        (d / "journals").mkdir(exist_ok=True)
+        (d / "journals" / fname).write_text("".join(json.dumps(r) + "\n" for r in rows))
     return d
 
 
@@ -148,6 +155,24 @@ case("overflow: the index names the dropped high fact, and counts only the one n
      ([re.search(r"\((\d+) more facts at normal/low", l).group(1) for l in heads if "more facts" in l],
       [bool(re.search(r"h-long.*\(h-long\.md\)", l)) for l in heads if "MEMORY_BUDGET" in l]),
      (["1"], [True]))
+
+# --- a journal row does not vote on index membership (i-20261216-161521). `salience:` in a row is
+#     audit trail; the file's own field decides. Until 2026-12-16 the fold overrode the file, and
+#     which row won was journal FILENAME order, so `august-agents-project` -- demoted in its file
+#     and in its newest row -- stayed in the tier and put it 87 B over budget. Both directions, and
+#     a control proving the SAME rows are read: their agent is folded into both files.
+J = {"j-demoted": ("normal", 10, "2026-01-01"), "j-high": ("high", 10, "2026-01-01")}
+d = store(J, journal={"steward.jsonl": [
+    {"ts": "2026-12-01", "slug": "j-demoted", "agent": "steward", "action": "update",
+     "salience": "high", "note": "salience normal -> high"},
+    {"ts": "2026-12-01", "slug": "j-high", "agent": "steward", "action": "update",
+     "salience": "normal", "note": "salience high -> normal"}]})
+r, rows, errs = run(d, budget=10000)
+case("journal: a row claiming high does not index a normal fact, nor a row claiming normal un-index a high one",
+     (rows, errs, r.returncode), (["j-high"], [], 0))
+case("journal: those same rows WERE read -- their agent is folded back into both fact files",
+     [("agents: [steward]" in (d / f"{n}.md").read_text()) for n in ("j-demoted", "j-high")],
+     [True, True])
 
 # --- no state file is written, and one that is already there is neither read nor rewritten
 d = store(N)
