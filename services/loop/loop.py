@@ -2455,7 +2455,11 @@ def main():
         f"{ledger_digest(led)}\n\n"
         f"Anything under 'disputed' passed its own verifier and was then refuted by an "
         f"independent audit; it is NOT published. Answering an objection — by fixing the check, "
-        f"narrowing the claim, or showing the objection wrong — is a legitimate increment.\n\n"
+        f"narrowing the claim, or showing the objection wrong — is a legitimate increment. "
+        f"When a claim answers an objection, its FIRST sentence must say so and name the cycle, "
+        f"e.g. 'The cycle-123 [check] objection is CONCEDED.' The harness reads that only in the "
+        f"first {_ANSWER_WINDOW} characters of the claim; said later, the dispute stays open and "
+        f"comes back as work.\n\n"
         f"Do ONE increment this cycle. Write any proposal as a JSON file in {PROPOSALS} "
         f"(schema in CLAUDE.md). Finish by stating in one line what you did."
     )
