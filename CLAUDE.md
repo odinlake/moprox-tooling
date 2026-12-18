@@ -26,6 +26,14 @@ its message keeps its message-carrying `raise SystemExit(reason)`. `tg.creds()` 
 the reason, and `die()` would hand them `SystemExit: 1` instead. The entry point that lets such an
 exit escape to systemd is where `die()` belongs.
 
+An **uncaught exception** is the same trap through a different door: an unprefixed traceback at
+`PRIORITY=6`. `errlog` fixes it at import. When stderr *is* the journal (`JOURNAL_STREAM` matches
+fd 2), its `sys.excepthook` writes one err line naming the type, message and frame, then prints the
+usual traceback and exits as before. A hand run prints exactly what it always did. So **every unit's
+entry point imports errlog**, even one that never calls it. A `try/except` at `__main__` is only
+worth having to add something the exception doesn't say itself. Use `errlog.err(ctx, e); raise`,
+which marks the exception so the hook stays silent and you get one line, not two.
+
 `errlog` prints a `<3>`/`<4>` syslog prefix, which journald turns into a real `PRIORITY` — so it
 reaches the fleet sink and `search_logs(priority=3)` with no logging config. `skip()` aggregates and
 reports **once at exit**, and escalates to err when *every* record was unusable.

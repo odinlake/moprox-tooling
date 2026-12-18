@@ -23,6 +23,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+# errlog at import: an uncaught exception under systemd then reaches the journal at err.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import errlog  # noqa: E402,F401
+
 API = os.environ["PVE_API_URL"].rstrip("/")
 NODE = os.environ["PVE_NODE"]
 TOKEN_ID = os.environ["PVE_TOKEN_ID"]

@@ -24,6 +24,10 @@ choice, see no-token-requests), so the two directions use the patterns the estat
 import datetime, http.server, json, os, sys, time, urllib.request
 from pathlib import Path
 
+# errlog at import: an uncaught exception under systemd then reaches the journal at err.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import errlog  # noqa: E402,F401
+
 ENV = Path.home() / ".config/claude-dev/shopping.env"
 STATE = Path.home() / ".local/share/moprox/shopping.json"
 # Items asked for while HA had no todo.shopping_list (the integration is added in the HA UI, which

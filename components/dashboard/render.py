@@ -15,8 +15,13 @@ Config:
 """
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
+
+# errlog at import: an uncaught exception under systemd then reaches the journal at err.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "lib"))
+import errlog  # noqa: E402,F401
 
 import matplotlib
 matplotlib.use("Agg")  # headless

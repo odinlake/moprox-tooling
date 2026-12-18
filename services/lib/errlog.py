@@ -55,6 +55,14 @@ def _emit(level, msg):
 def err(context, exc=None, *, trace=False):
     """An unexpected error. ALWAYS reaches the journal at err level."""
     detail = f": {type(exc).__name__}: {exc}" if exc is not None else ""
+    if exc is not None:
+        # Mark it, so that `errlog.err("doing Y", e); raise` reaching _excepthook below leaves ONE
+        # err line, not two. Some exception types refuse attributes; then the hook may add a second
+        # line, which is noisy but never silent.
+        try:
+            exc._errlog_reported = True
+        except Exception:
+            pass  # benign: the only cost is a possible duplicate err line from the hook
     _emit(3, f"{context}{detail}")
     if trace and exc is not None:
         for line in traceback.format_exception(type(exc), exc, exc.__traceback__):
@@ -81,7 +89,11 @@ def die(context, exc=None):
     before the PRIORITY=3 line that says nothing but the unit's name.
 
     So the only reason a fatal exit was quieter than a survivable one was that this module offered
-    an idiom for the survivable case and none for the fatal one. It does now."""
+    an idiom for the survivable case and none for the fatal one. It does now.
+
+    The other way a unit dies, an UNCAUGHT exception, is the same pathology through a different
+    door; _excepthook at the bottom of this module covers it for any entry point that imports
+    errlog."""
     err(context, exc)
     sys.exit(1)
 
@@ -173,3 +185,54 @@ def skip(context, exc=None, *, total=None):
 def _report_all():
     for s in _registry.values():
         s.report()
+
+
+# ---- uncaught exceptions -----------------------------------------------------------------------
+# A unit that dies of an uncaught exception has the same pathology die() documents: Python prints
+# the traceback to stderr unprefixed, journald files every line at PRIORITY=6, and the one err row
+# left is systemd's cause-free "Failed to start ...". Measured on claude-dev 2026-12-18T04:50:01Z:
+# research-fetch.service died of `urllib.error.HTTPError: HTTP Error 429`, at PRIORITY=6. The same
+# fault had been patched file by file four times (docwatch, polar_fetch, notifications/ingest,
+# research_watch). So it is fixed once here: every unit whose entry point imports errlog gets ONE
+# err line naming the cause, then the normal traceback and exit code, unchanged.
+#
+# Active only when stderr IS the journal, by systemd's documented test: JOURNAL_STREAM equals
+# "<st_dev>:<st_ino>" of fd 2. Do NOT test only that the variable is set: agent sessions run under
+# systemd units (moprox-dev@, moprox-axis, queue-*), so every CLI an agent runs by hand inherits
+# it. A hand run, or a unit whose stderr is redirected elsewhere, prints exactly what it did before.
+def _stderr_is_journal():
+    want = os.environ.get("JOURNAL_STREAM")
+    if not want:
+        return False
+    try:
+        st = os.fstat(2)
+    except OSError:
+        return False  # no stderr at all: nothing to write to, so no hook
+    return want == f"{st.st_dev}:{st.st_ino}"
+
+
+_prev_excepthook = sys.excepthook
+
+
+def _excepthook(etype, exc, tb):
+    try:
+        # Exception only: KeyboardInterrupt is not a fault, and SystemExit never reaches the hook,
+        # so die() is unaffected. A marked exception was already reported by err().
+        if issubclass(etype, Exception) and not getattr(exc, "_errlog_reported", False):
+            where = ""
+            frames = traceback.extract_tb(tb)
+            if frames:
+                f = frames[-1]
+                where = f" ({os.path.basename(f.filename)}:{f.lineno} in {f.name})"
+            # One line, capped: past the first newline the journal would lose the <3>.
+            msg = " ".join(str(exc).split())
+            if len(msg) > 300:
+                msg = msg[:300] + "..."
+            _emit(3, f"died of an uncaught exception: {etype.__name__}: {msg}{where}")
+    except Exception:
+        pass  # benign by design: a bug in this hook must never hide the traceback printed next
+    _prev_excepthook(etype, exc, tb)
+
+
+if _stderr_is_journal():
+    sys.excepthook = _excepthook

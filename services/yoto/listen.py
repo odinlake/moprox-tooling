@@ -25,6 +25,9 @@ listener and every `yoto` command knock each other off.
 import json, os, ssl, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# errlog at import: an uncaught exception under systemd then reaches the journal at err.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import errlog  # noqa: F401
 import yoto
 import brightguard
 import freshstart
