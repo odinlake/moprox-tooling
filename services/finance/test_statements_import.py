@@ -1,6 +1,8 @@
 """statements_import: the name comes from the statement's text, so identically named uploads
 (Halifax serves every one as "Credit Card Statement.pdf") land as distinct files."""
 import importlib
+import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -73,13 +75,69 @@ def test_amex_overlap_and_gaps(tmp_path):
     (tmp_path / "amex/2026-07-11_2026-08-10.pdf").write_text("old")
     src = tmp_path / "x.pdf"
     src.write_text(AMEX)
-    assert si.place(src)[0] == "conflict"                               # overlaps the first
+    assert si.place(src)[0] == "overlap"                                # overlaps the first
     assert si.gaps() == ["amex: nothing between 2026-06-10 and 2026-07-11"]
+
+
+def _run(tmp_path, card, archived, upload):
+    """main() over one candidate, with Drive and the journal stubbed. -> (fetches, errs, state)"""
+    si.STMT, si.STATE, si.FILED = tmp_path / "s", tmp_path / "state.json", tmp_path / "filed.jsonl"
+    si.pdf_text = lambda p: Path(p).read_text()
+    (si.STMT / card).mkdir(parents=True)
+    for n, body in archived.items():
+        (si.STMT / card / n).write_text(body)
+    src = tmp_path / "upload.pdf"
+    src.write_text(upload)
+    si.FILED.write_text(json.dumps({"old_name": "Statement.pdf", "drive_id": "D1",
+                                    "proposed": f"{card} statement"}) + "\n")
+    fetched, errs = [], []
+    si.fetch = lambda fid, into: (fetched.append(fid),
+                                  shutil.copyfile(src, Path(into) / "x.pdf"))[1]
+    si.errlog.err = lambda *a, **k: errs.append(str(a[0]))
+    return fetched, errs, (lambda: json.loads(si.STATE.read_text()))
+
+
+def test_overlap_is_retried_conflict_is_not(tmp_path):
+    """`overlap` is left undone so fixing the folder imports the upload; `conflict` is said once.
+
+    Both are errs every time they are reached. The difference is whether the next run reaches them
+    again: an overlap the operator can clear from the folder must be picked up when he does, and a
+    re-upload of a period already filed under its own name must not re-download hourly for ever.
+    """
+    real_err = si.errlog.err
+    try:
+        # (a) overlap: amex upload 2026-05-11_2026-06-10 against an archived 2026-05-01_2026-06-10
+        fetched, errs, state = _run(tmp_path / "a", "amex",
+                                    {"2026-05-01_2026-06-10.pdf": "the superseded file"}, AMEX)
+        for _ in (1, 2):
+            si.main([])
+        assert fetched == ["D1", "D1"], fetched              # retried, not marked done
+        assert len(errs) == 2 and all("overlaps" in e for e in errs), errs
+        assert "D1" not in state() and si.gaps() == []       # gaps() cannot see it
+        (si.STMT / "amex/2026-05-01_2026-06-10.pdf").unlink()          # the operator resolves it
+        si.main([])
+        assert (si.STMT / "amex/2026-05-11_2026-06-10.pdf").read_text() == AMEX
+        assert len(errs) == 2, errs                                    # quiet once it is in
+        si.main([])
+        assert fetched == ["D1"] * 3, fetched                          # imported IS done
+
+        # (b) conflict: the same halifax date already filed, with other bytes
+        fetched, errs, state = _run(tmp_path / "b", "halifax",
+                                    {"2026-10-04.pdf": "the filed statement"}, HAL.format(d=4))
+        for _ in (1, 2):
+            si.main([])
+        assert fetched == ["D1"], fetched                              # said once, never refetched
+        assert len(errs) == 1 and "already exists" in errs[0], errs
+        assert state()["D1"]["status"] == "conflict"
+        assert (si.STMT / "halifax/2026-10-04.pdf").read_text() == "the filed statement"
+    finally:
+        si.errlog.err = real_err
 
 
 if __name__ == "__main__":            # no pytest on the estate: python3 test_statements_import.py
     test_classify()
-    for t in (test_csv_export, test_same_name_different_statements, test_amex_overlap_and_gaps):
+    for t in (test_csv_export, test_same_name_different_statements, test_amex_overlap_and_gaps,
+              test_overlap_is_retried_conflict_is_not):
         with tempfile.TemporaryDirectory() as d:
             t(Path(d))
     print("statements_import: ok")

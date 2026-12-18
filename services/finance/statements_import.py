@@ -136,7 +136,10 @@ def sha(path):
 
 def place(src, dry=False):
     """Classify one local PDF and put it in the drop. -> (status, detail).
-    status: imported | present | conflict | not-ours"""
+    status: imported | present | conflict | overlap | not-ours
+    `conflict` is this period already in the archive under its own name with other bytes, refused
+    once and for good; `overlap` is a period the archive covers under SOME OTHER name, which an
+    act on the folder can resolve, so main() leaves it undone and retries it."""
     is_csv = str(src).lower().endswith(".csv")
     card, name = classify_csv(src) if is_csv else classify(pdf_text(src))
     if not card:
@@ -158,7 +161,7 @@ def place(src, dry=False):
         for other in sorted((STMT / card).glob("*.pdf")):
             m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.pdf", other.name)
             if m and datetime.date.fromisoformat(m.group(1)) <= e and s <= datetime.date.fromisoformat(m.group(2)):
-                return "conflict", f"{card}/{name} overlaps {card}/{other.name}; not imported"
+                return "overlap", f"{card}/{name} overlaps {card}/{other.name}; not imported"
     if not dry:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name("." + dest.name + ".part")   # dotfile: build.py ignores it mid-copy
@@ -247,8 +250,15 @@ def main(argv):
             continue
         counts[status] = counts.get(status, 0) + 1
         print(f"{status}: {r.get('old_name')!r} ({fid}) -> {detail}")
-        if status == "conflict":
+        if status in ("conflict", "overlap"):
             errlog.err(f"statements_import: {r.get('old_name')!r} ({fid}): {detail}")
+        if status == "overlap":
+            # NOT marked done, like a failed fetch above: the archive holds nothing under this
+            # statement's own name, and gaps() is blind to it because the period is covered by the
+            # file it overlaps -- so the err is the only signal, and removing the superseded file
+            # must import the upload on the next run. `conflict` IS marked done: that period is in
+            # the archive under this very name, and refusing a re-upload once is the design.
+            continue
         done[fid] = {"status": status, "detail": detail, "at": datetime.datetime.now().isoformat(timespec="seconds")}
     g = gaps()
     if g != done.get("_gaps", []):                 # say it when it changes, not every hour
