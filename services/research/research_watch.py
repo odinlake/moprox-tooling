@@ -141,7 +141,17 @@ def fetch(days):
         url = ARXIV + "?" + urllib.parse.urlencode({
             "search_query": q, "sortBy": "submittedDate", "sortOrder": "descending",
             "start": start, "max_results": page})
-        rows = parse_feed(_get(url))
+        try:
+            rows = parse_feed(_get(url))
+        except Exception as exc:
+            # _get warns at level 4 on every refusal it SURVIVES and then re-raises bare, so the
+            # one that ends the run was the only one saying nothing: the traceback lands on stderr
+            # at PRIORITY=6 and the sole err-level record is systemd's cause-free "Failed to start
+            # research-fetch.service" (claude-dev, 2026-12-17 and 2026-12-18T04:50:01Z, HTTP 429).
+            # paper_text() handles its own refusals, which is why this belongs here and not in _get.
+            errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; "
+                       f"{len(new)} listing(s) collected in this run are discarded", exc)
+            raise
         if not rows:
             break
         old = 0
