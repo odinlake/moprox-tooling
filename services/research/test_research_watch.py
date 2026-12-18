@@ -53,4 +53,40 @@ assert rw.parse_feed(feed) == [{"id": "2612.19031", "title": "A title wrapped", 
                                 "cats": ["cs.MA", "cs.AI"], "published": "2026-12-11T18:59:07Z"}]
 assert rw.clean("a — b – c") == "a: b - c"
 assert rw.parse_json('ok\n{"top": ["1"]}') == {"top": ["1"]}
+# _get retries transient refusals (429/5xx/timeouts), honours Retry-After, and gives up in the end
+import io, urllib.error
+class _Resp(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def _stub(script):
+    calls = []
+    def urlopen(req, timeout=None):
+        calls.append(req.full_url); step = script[len(calls) - 1]
+        if isinstance(step, BaseException): raise step
+        return _Resp(step.encode())
+    return urlopen, calls
+_h429 = urllib.error.HTTPError("u", 429, "Unknown Error", {"Retry-After": "7"}, None)
+_h503 = urllib.error.HTTPError("u", 503, "busy", {}, None)
+_h404 = urllib.error.HTTPError("u", 404, "nope", {}, None)
+slept = []
+_real_open, _real_sleep = rw.urllib.request.urlopen, rw.time.sleep
+rw.time.sleep = slept.append
+try:
+    rw.urllib.request.urlopen, calls = _stub([_h429, TimeoutError("read timed out"), _h503, "<feed/>"])
+    assert rw._get("http://x") == "<feed/>" and len(calls) == 4
+    assert slept == [7, 30, 90], slept                       # Retry-After, then the backoff
+    slept.clear()
+    rw.urllib.request.urlopen, calls = _stub([_h503] * 5)
+    try:
+        rw._get("http://x"); raise AssertionError("did not give up")
+    except urllib.error.HTTPError as e:
+        assert e.code == 503 and len(calls) == 4 and slept == [10, 30, 90], (calls, slept)
+    slept.clear()
+    rw.urllib.request.urlopen, calls = _stub([_h404])
+    try:
+        rw._get("http://x"); raise AssertionError("retried a 404")
+    except urllib.error.HTTPError as e:
+        assert e.code == 404 and len(calls) == 1 and slept == []
+finally:
+    rw.urllib.request.urlopen, rw.time.sleep = _real_open, _real_sleep
 print("test_research_watch: ok")

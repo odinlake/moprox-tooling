@@ -36,7 +36,7 @@ HOW THE KEYWORD FILTER STAYS CURRENT, with or without the operator
     research_watch.py feedback <week> yes|no [note...]
     research_watch.py kw [list | add "<term>" [weight] [why...] | rm "<term>" [why...]]
 """
-import html, json, random, re, sys, time, urllib.parse, urllib.request
+import html, json, random, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,9 +72,33 @@ TG_MAX = 1500                 # characters of the Telegram post
 
 
 # --- fetch ------------------------------------------------------------------------------------
+RETRY_WAITS = (10, 30, 90)     # seconds before attempts 2, 3, 4; then the last error is raised
+RETRY_CODES = {429, 500, 502, 503, 504}
+RETRY_AFTER_MAX = 300
+
+
 def _get(url, timeout=60):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    """GET a page, retrying what arXiv refuses transiently: 429/5xx, connection errors, timeouts.
+
+    12-17 and 12-18 the daily fetch died on its FIRST request (a 60 s read timeout, then a 429),
+    so one refusal must not kill the run. Retry-After is honoured when arXiv sends it."""
+    for attempt in range(len(RETRY_WAITS) + 1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRY_CODES or attempt == len(RETRY_WAITS):
+                raise
+            wait, ra = RETRY_WAITS[attempt], (exc.headers or {}).get("Retry-After", "")
+            if ra.strip().isdigit():
+                wait = min(int(ra.strip()), RETRY_AFTER_MAX)
+            last = exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:  # socket.timeout is TimeoutError
+            if attempt == len(RETRY_WAITS):
+                raise
+            wait, last = RETRY_WAITS[attempt], exc
+        errlog.warn(f"research-watch: GET {url[:120]} failed (attempt {attempt + 1}), retrying in {wait} s", last)
+        time.sleep(wait)
 
 
 def parse_feed(xml_text):
