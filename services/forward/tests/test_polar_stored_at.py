@@ -7,6 +7,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "technogym"))
+
+# Neither test sends or formats a Telegram message, but `import tg` (reached through market_alert /
+# polar_fetch) imports telegramify_markdown at top level, and claude-loop deliberately lacks it. Stub
+# it ONLY when absent, so this test runs there; where it is installed the real module is used. An
+# absent install on claude-dev is caught by polar-fetch.timer / market-alert.timer, not by this test.
+import importlib.util as _ilu, types as _types
+if _ilu.find_spec("telegramify_markdown") is None:
+    sys.modules["telegramify_markdown"] = _types.ModuleType("telegramify_markdown")
 import polar_fetch as pf
 import arrival
 
