@@ -38,6 +38,17 @@ _TAG = os.path.basename(sys.argv[0]) or "python"
 def _emit(level, msg):
     # <3>=err <4>=warning. journald strips the prefix and sets PRIORITY accordingly; a terminal
     # shows it verbatim, which is ugly but honest and only happens when run by hand.
+    #
+    # _TAG is the ENTRY POINT, so a context head that names its own file — 43 sites in 21 files at
+    # 2ddab235, written for the case where the module is imported by some other process — prints
+    # that name twice when the module IS argv[0]. Measured live: dashboard-update.service logged
+    # `agent_stats.py: agent_stats.py: agent icon: skipped 1 of 15 unusable record(s) (...)` every
+    # ~2 min on 2026-12-14 (logscan raised it as `novel-log-shape x38`), and skip()'s own docstring
+    # below quotes that line with the name ONCE. Collapse the repeat here rather than editing 43
+    # heads: when the module is imported the two names differ and BOTH are kept, which is the only
+    # case where the head carries information. Nothing is dropped and no level moves.
+    if msg.startswith(f"{_TAG}: "):
+        msg = msg[len(_TAG) + 2:]
     print(f"<{level}>{_TAG}: {msg}", file=sys.stderr, flush=True)
 
 
