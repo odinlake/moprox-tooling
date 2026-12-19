@@ -1,0 +1,11 @@
+# Rebuild steps.jsonl the moment Syncthing lands a new HA line, so today's row (partial: true) is
+# current within seconds of the phone's push, not up to 30 min behind. The timer stays as a backstop.
+[Unit]
+Description=moprox iPhone steps ingest on HA mirror change
+
+[Path]
+PathChanged=/home/mikael/ha-notif/notif.jsonl
+Unit=steps-ingest.service
+
+[Install]
+WantedBy=paths.target
