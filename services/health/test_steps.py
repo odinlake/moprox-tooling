@@ -29,7 +29,7 @@ def test_read_and_daily():
         rows = steps.daily(got, "2026-12-19")
         assert [(r["date"], r["steps"], r["n"], r["partial"]) for r in rows] == [
             ("2026-12-18", 9500, 2, False), ("2026-12-19", 253, 2, True)]
-        again, _ = steps.read_new(src, {s["last_updated"] for s in got})
+        again, _ = steps.read_new(src, {steps.key(s["last_updated"]) for s in got})
         assert again == []
 
 
@@ -40,5 +40,40 @@ def test_bst_day_boundary():
     assert steps.daily([s], "2026-12-19")[0]["date"] == "2026-07-02"
 
 
+def test_backfill():
+    import datetime as dt
+    ts = lambda iso: dt.datetime.fromisoformat(iso).timestamp()
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "bf.jsonl"
+        rows = [
+            {"kind": "meta"},
+            {"kind": "state", "entity": "sensor.mophone_distance", "state": "800", "last_updated_ts": ts("2026-12-18T09:59:59.5+00:00")},
+            {"kind": "state", "entity": "sensor.mophone_steps", "state": "1000", "last_updated_ts": ts("2026-12-18T10:00:00+00:00")},
+            {"kind": "state", "entity": "sensor.mophone_steps", "state": "unavailable", "last_updated_ts": ts("2026-12-18T11:00:00+00:00")},
+            {"kind": "statistics", "entity": "sensor.mophone_steps", "start_ts": ts("2026-11-01T20:00:00+00:00"), "state": 7000, "sum": 1},
+            {"kind": "statistics", "entity": "sensor.mophone_steps", "start_ts": ts("2026-11-01T21:00:00+00:00"), "state": 7400, "sum": 2},
+            {"kind": "statistics", "entity": "sensor.mophone_steps", "start_ts": ts("2026-12-18T21:00:00+00:00"), "state": 1200, "sum": 3},
+            {"kind": "done"},
+        ]
+        p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        seen = set()
+        new, stats = steps.read_backfill(p, seen)
+        assert [(s["steps"], s["distance"], s["origin"]) for s in new] == [(1000, 800.0, "ha-recorder")]
+        assert steps.read_backfill(p, seen)[0] == []          # idempotent
+        rows = steps.daily(new, "2026-12-19", stats)
+        got = [(r["date"], r["steps"], r["basis"]) for r in rows]
+        # 11-01 from hourly stats; 12-18 has a raw reading, which wins over HA's aggregate
+        assert got == [("2026-11-01", 7400, "ha-hourly"), ("2026-12-18", 1000, "samples")], got
+
+
+def test_repeats_are_not_reports():
+    s = lambda iso, n: {"last_updated": iso, "steps": n, "distance": None, "distance_unit": None,
+                        "floors_ascended": None}
+    rows = steps.daily([s("2026-12-11T22:00:00+00:00", 14831),
+                        s("2026-12-12T10:00:00+00:00", 14831),   # HA restart replays the value
+                        s("2026-12-13T09:00:00+00:00", 300)], "2026-12-20")
+    assert [(r["date"], r["steps"]) for r in rows] == [("2026-12-11", 14831), ("2026-12-13", 300)]
+
+
 if __name__ == "__main__":
-    test_read_and_daily(); test_bst_day_boundary(); print("ok")
+    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); print("ok")

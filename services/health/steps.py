@@ -13,6 +13,13 @@ Writes (no git: private-data-sync sweeps them):
                        last_updated (append-only). This is the primary record.
   steps.jsonl          a derived per-day convenience view, rebuilt from the samples each run
 
+Backfill: a one-off private-config-ha package dumped HA's recorder (2026-12-19) to
+~/ha-notif/steps-backfill.jsonl. Its raw states (HA keeps ~10 days) join steps-samples.jsonl with
+origin "ha-recorder", the same resolution as live samples. Its statistics (hourly, kept forever,
+from 2026-10-07; 5-min for ~10 days) are HA's own aggregation, kept verbatim in
+steps-ha-statistics.jsonl and used for a day only when no raw reading beats them. Re-reading the
+dump is idempotent.
+
 A reading is the count for the day of its own last_updated in Europe/London: the app computes
 "today" when it pushes. The day's figure is the largest reading of that day. The newest day is
 still running, so its row carries partial=true.
@@ -29,6 +36,9 @@ import errlog  # noqa: E402
 SRC = Path.home() / "ha-notif/notif.jsonl"
 OUT = Path.home() / "projects/private-data/health"
 SAMPLES = OUT / "steps-samples.jsonl"
+STATS = OUT / "steps-ha-statistics.jsonl"
+BACKFILL = Path.home() / "ha-notif/steps-backfill.jsonl"
+STEPS = "sensor.mophone_steps"
 DAILY = OUT / "steps.jsonl"
 APP = "moprox.steps"
 TZ = ZoneInfo("Europe/London")
@@ -40,6 +50,11 @@ def _num(v):
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def key(iso):
+    """Dedupe key: the instant, so a live sample and the recorder's copy of it collide."""
+    return round(dt.datetime.fromisoformat(iso).timestamp(), 3)
 
 
 def read_new(src, seen):
@@ -60,10 +75,11 @@ def read_new(src, seen):
             bad += 1
             errlog.skip(f"steps.py: unreadable {APP} line {n} in {src}", exc)
             continue
-        if lu in seen or steps is None:
+        if steps is None or key(lu) in seen:
             continue
-        seen.add(lu)
+        seen.add(key(lu))
         out.append({
+            "origin": "ha-live",
             "last_updated": lu,
             "sampled": e.get("ts"),
             "steps": int(steps),
@@ -77,17 +93,109 @@ def read_new(src, seen):
     return out, bad
 
 
-def daily(samples, today):
-    best, count = {}, {}
-    for s in samples:
-        d = dt.datetime.fromisoformat(s["last_updated"]).astimezone(TZ).date().isoformat()
+def _iso(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).isoformat()
+
+
+def read_backfill(path, seen):
+    """(new raw samples, statistics rows) from the recorder dump. Raw states of the companion
+    sensors are attached as their latest value at or before each step reading."""
+    rows = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+    for r in rows:
+        if r.get("kind") == "error":
+            errlog.die(f"steps.py: the HA recorder dump in {path} failed on HA: {r.get('trace')}")
+    if not any(r.get("kind") == "done" for r in rows):
+        errlog.die(f"steps.py: recorder dump {path} has no 'done' row: truncated")
+    series = {}
+    for r in rows:
+        if r.get("kind") == "state":
+            series.setdefault(r["entity"], []).append((r["last_updated_ts"], r["state"]))
+    for v in series.values():
+        v.sort()
+
+    def at(entity, ts):
+        best = None
+        for t, v in series.get(entity, []):
+            if t > ts + 1:  # companions are pushed in the same update, a moment apart
+                break
+            best = v
+        return best
+
+    new = []
+    for ts, st in series.get(STEPS, []):
+        n = _num(st)
+        lu = _iso(ts)
+        if n is None or key(lu) in seen:
+            continue
+        seen.add(key(lu))
+        new.append({"origin": "ha-recorder", "last_updated": lu, "sampled": None, "steps": int(n),
+                    "distance": _num(at("sensor.mophone_distance", ts)), "distance_unit": "m",
+                    "floors_ascended": _num(at("sensor.mophone_floors_ascended", ts)),
+                    "floors_descended": _num(at("sensor.mophone_floors_descended", ts)),
+                    "update_trigger": at("sensor.mophone_last_update_trigger", ts), "attributes": {}})
+    stats = [{"table": r["kind"], "entity": r["entity"], "start": _iso(r["start_ts"]),
+              "state": r["state"], "sum": r["sum"]}
+             for r in rows if r.get("kind") in ("statistics", "statistics_short_term")]
+    return new, stats
+
+
+def _day(iso):
+    return dt.datetime.fromisoformat(iso).astimezone(TZ).date().isoformat()
+
+
+def _changed(seq):
+    """Keep (iso, value, item) entries whose value differs from the previous one.
+
+    HA holds the last count until the phone next reports, and a restart or a 5-min/hourly statistic
+    replays it with a fresh timestamp. A repeat is therefore not a report: without this filter the
+    first hours after midnight carry yesterday's total, and a day with no report at all inherits
+    it (seen 2026-12-12..15). A real first report of a day differs, because the count resets."""
+    out, last = [], None
+    for iso, v, item in seq:
+        if v != last:
+            out.append((iso, v, item))
+        last = v
+    return out
+
+
+def daily(samples, today, stats=()):
+    """Day figure = the largest running count REPORTED that day (repeats dropped, see _changed).
+    Raw readings first; HA statistics fill days with no raw reading (before ~10 days ago). Days
+    with no report get no row: unknown, not zero and not yesterday's figure. Not `sum`: HA misses
+    the midnight reset when a day's first report exceeds the previous total (2026-12-11)."""
+    rows, count = {}, {}
+    seq = sorted(((s["last_updated"], s["steps"], s) for s in samples), key=lambda x: key(x[0]))
+    for iso, v, s in _changed(seq):
+        d = _day(iso)
         count[d] = count.get(d, 0) + 1
-        if d not in best or s["steps"] > best[d]["steps"]:
-            best[d] = s
-    return [{"date": d, "steps": best[d]["steps"], "distance": best[d]["distance"],
-             "distance_unit": best[d]["distance_unit"], "floors_ascended": best[d]["floors_ascended"],
-             "at": best[d]["last_updated"], "n": count[d], "partial": d >= today, "source": SOURCE}
-            for d in sorted(best)]
+        if d not in rows or v > rows[d]["steps"]:
+            rows[d] = {"date": d, "steps": v, "distance": s["distance"],
+                       "distance_unit": s["distance_unit"], "floors_ascended": s["floors_ascended"],
+                       "at": iso, "basis": "samples"}
+    for d, r in rows.items():
+        r["n"] = count[d]
+    basis = {"statistics_short_term": "ha-5min", "statistics": "ha-hourly"}
+    for table in ("statistics_short_term", "statistics"):
+        seq = sorted((st["start"], int(_num(st["state"])), st) for st in stats
+                     if st["table"] == table and st["entity"] == STEPS and _num(st["state"]) is not None)
+        found = _changed(seq)
+        if table == "statistics_short_term":
+            # Its first row is where HA's ~10-day retention window starts, not a report: it shows
+            # whatever count was held then (2026-12-09 inherited 12-08's 11467).
+            found = found[1:]
+        for iso, v, st in found:
+            d = _day(iso)
+            r = rows.get(d)
+            if r is None or (r["basis"] != "samples" and v > r["steps"]):
+                rows[d] = {"date": d, "steps": v, "distance": None, "distance_unit": None,
+                           "floors_ascended": None, "at": iso, "n": 0, "basis": basis[table]}
+    out = []
+    for d in sorted(rows):
+        r = rows[d]
+        r["partial"] = d >= today
+        r["source"] = SOURCE
+        out.append(r)
+    return out
 
 
 def main():
@@ -95,20 +203,33 @@ def main():
         errlog.die(f"steps.py: HA mirror {SRC} is missing (Syncthing share from HA)")
     OUT.mkdir(parents=True, exist_ok=True)
     old = [json.loads(x) for x in SAMPLES.read_text().splitlines() if x.strip()] if SAMPLES.exists() else []
-    seen = {s["last_updated"] for s in old}
+    seen = {key(s["last_updated"]) for s in old}
     new, bad = read_new(SRC, seen)
+    stats = [json.loads(x) for x in STATS.read_text().splitlines() if x.strip()] if STATS.exists() else []
+    if BACKFILL.exists():
+        bnew, bstats = read_backfill(BACKFILL, seen)
+        new += bnew
+        have = {(x["table"], x["entity"], x["start"]) for x in stats}
+        add = [x for x in bstats if (x["table"], x["entity"], x["start"]) not in have]
+        if add:
+            stats = sorted(stats + add, key=lambda x: (x["table"], x["entity"], x["start"]))
+            tmp = STATS.with_suffix(".tmp")
+            tmp.write_text("".join(json.dumps(x) + "\n" for x in stats))
+            tmp.replace(STATS)
     if new:
-        with open(SAMPLES, "a") as f:
-            for s in sorted(new, key=lambda s: s["last_updated"]):
-                f.write(json.dumps(s) + "\n")
-    allsamples = old + new
+        allsamples = sorted(old + new, key=lambda s: key(s["last_updated"]))
+        tmp = SAMPLES.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(s) + "\n" for s in allsamples))
+        tmp.replace(SAMPLES)
+    else:
+        allsamples = old
     today = dt.datetime.now(TZ).date().isoformat()
-    rows = daily(allsamples, today)
+    rows = daily(allsamples, today, stats)
     tmp = DAILY.with_suffix(".tmp")
     tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
     tmp.replace(DAILY)
     last = rows[-1] if rows else None
-    print(f"new_samples={len(new)} bad={bad} days={len(rows)} "
+    print(f"new_samples={len(new)} bad={bad} days={len(rows)} stats={len(stats)} "
           f"latest={last['date'] + ':' + str(last['steps']) if last else 'none'}")
 
 
