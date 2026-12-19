@@ -218,7 +218,7 @@
    "glob": "~/projects/private-data/health/steps-samples.jsonl",
    "field": "last_updated",
    "max_age_h": 24,
-   "note": "iPhone pedometer via HA sensor.mophone_steps, sampled every 30 min by private-config-ha packages/steps.yaml and read by services/health/steps.py. The field is the sensor's own last_updated, so a phone whose HA app stops pushing reads stale even while the sampler runs. Added 2026-12-19."
+   "note": "iPhone pedometer via HA sensor.mophone_steps, every update recorded by private-config-ha packages/steps.yaml and read by services/health/steps.py. The field is the sensor's own last_updated, so a phone whose HA app stops pushing reads stale even while the sampler runs. Added 2026-12-19."
   }
  ]
 }

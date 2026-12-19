@@ -1,5 +1,5 @@
 [Unit]
-Description=moprox iPhone steps ingest, every 30 min (HA samples on the hour and half hour)
+Description=moprox iPhone steps ingest, every 30 min (HA appends each sensor update as it arrives)
 
 [Timer]
 OnCalendar=*:05/30

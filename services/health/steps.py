@@ -4,13 +4,14 @@
 Source: Home Assistant's `sensor.mophone_steps`, which the HA Companion app on the operator's iPhone
 fills from the phone's own pedometer (CoreMotion). It is the phone's count only: not Apple Health's
 merged total, so steps taken with the phone left behind are missing. A package in private-config-ha
-(packages/steps.yaml) samples it every 30 min and appends a line with app "moprox.steps" to HA's
+(packages/steps.yaml) appends EVERY update of it (no sampling) as a line with app "moprox.steps" to HA's
 notif.jsonl, which Syncthing mirrors to ~/ha-notif/notif.jsonl. SSH into HA is withdrawn by design,
 so that file is the only way the reading reaches us.
 
 Writes (no git: private-data-sync sweeps them):
-  steps-samples.jsonl  every distinct reading, keyed on the sensor's last_updated (append-only)
-  steps.jsonl          one row per local day, rebuilt from the samples each run
+  steps-samples.jsonl  every reading the phone pushed, at source resolution, keyed on the sensor's
+                       last_updated (append-only). This is the primary record.
+  steps.jsonl          a derived per-day convenience view, rebuilt from the samples each run
 
 A reading is the count for the day of its own last_updated in Europe/London: the app computes
 "today" when it pushes. The day's figure is the largest reading of that day. The newest day is
@@ -70,6 +71,7 @@ def read_new(src, seen):
             "distance_unit": t.get("distance_unit"),
             "floors_ascended": _num(t.get("floors_ascended")),
             "floors_descended": _num(t.get("floors_descended")),
+            "update_trigger": t.get("update_trigger"),
             "attributes": t.get("attributes") or {},
         })
     return out, bad
