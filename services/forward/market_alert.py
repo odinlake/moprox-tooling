@@ -73,18 +73,32 @@ def quote(sym):
     return (px / prev - 1) * 100, px, prev, day
 
 
-def hy_spread():
-    """(latest %, 5-trading-days-earlier %, date) of the US high-yield OAS, from FRED's keyless CSV."""
-    try:
-        rows = [r for r in csv.reader(io.StringIO(_get(
-            "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2", timeout=60,
+# The same keyless CSV from two St. Louis Fed hosts. Since 2026-12-18 FRED's Akamai front answers
+# about half our requests with 403 "Access Denied"; ALFRED (the vintage archive) serves identical
+# rows (only the header's column name differs, and both parsers drop the header).
+FRED_CSV = ("https://fred.stlouisfed.org/graph/fredgraph.csv?id=",
+            "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=")
+HY_STALE_S = 24 * 3600          # warn only when the last good HY reading is older than this
+HY_WARN_EVERY_S = 6 * 3600      # and then at most this often
+
+
+def fred_csv(sid, timeout=60):
+    """The CSV text of FRED series `sid`, from FRED or else ALFRED. Raises when both refuse."""
+    errs = []
+    for base in FRED_CSV:
+        try:
             # FRED's CDN stalls on browser-like agents it cannot verify; a plain tool agent is served.
-            headers={"User-Agent": "curl/8.14.1"})))][1:]
-        rows = [(d, float(v)) for d, v in rows if v not in ("", ".")]
-        return rows[-1][1], rows[-6][1], rows[-1][0]
-    except Exception as exc:
-        errlog.warn(f"market-alert: no HY spread ({exc})")
-        return None
+            return _get(base + sid, timeout=timeout, headers={"User-Agent": "curl/8.14.1"})
+        except Exception as exc:
+            errs.append(f"{base.split('/')[2]}: {exc}")
+    raise RuntimeError("; ".join(errs))
+
+
+def hy_spread():
+    """(latest %, 5-trading-days-earlier %, date) of the US high-yield OAS. Raises on failure."""
+    rows = [r for r in csv.reader(io.StringIO(fred_csv("BAMLH0A0HYM2")))][1:]
+    rows = [(d, float(v)) for d, v in rows if v not in ("", ".")]
+    return rows[-1][1], rows[-6][1], rows[-1][0]
 
 
 def headlines(n=3):
@@ -128,11 +142,21 @@ def checks(state):
         tier = 2 if abs(q[0]) >= 2 * FX_PCT else 1
         out.append((f"GBP:{q[3]}", tier, f"Sterling {q[1]:.4f} $, {q[0]:+.1f}% on the day"))
     # FRED publishes once a day and is slow to answer; every 20 min would be pure load.
+    # A failed fetch is NOT stamped: the next 20-min run retries, which is what gets a reading through
+    # an intermittent refusal within the hour. Warn only when the check has really gone blind.
     h = None
-    if hy_due(time.time(), float(state.get("_hy_checked", 0))):
-        h = hy_spread()
-        if h:
-            state["_hy_checked"] = time.time()
+    now, checked = time.time(), float(state.get("_hy_checked", 0))
+    if hy_due(now, checked):
+        try:
+            h = hy_spread()
+            state["_hy_checked"] = now
+        except Exception as exc:
+            age = (now - checked) / 3600
+            if now - checked > HY_STALE_S and now - float(state.get("_hy_warned", 0)) >= HY_WARN_EVERY_S:
+                errlog.warn(f"market-alert: no HY spread for {age:.0f} h, the credit check is blind", exc)
+                state["_hy_warned"] = now
+            else:
+                print(f"market-alert: no HY spread this run, last reading {age:.1f} h old ({exc})")
     if h and (h[0] >= HY_LEVEL or (h[0] - h[1]) * 100 >= HY_JUMP_BP):
         tier = 2 if h[0] >= HY_LEVEL + 2 else 1
         out.append((f"HY:{h[2]}", tier, f"US junk-bond spread {h[0]:.2f}%, "

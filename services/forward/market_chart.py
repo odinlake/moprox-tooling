@@ -53,9 +53,19 @@ def _get(url, ua="Mozilla/5.0 (X11; Linux x86_64) moprox-market-chart", timeout=
 
 
 def fred(sid):
-    # FRED's CDN stalls on browser-like agents it cannot verify; a plain tool agent is served.
-    rows = list(csv.reader(io.StringIO(_get(
-        "https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + sid, ua="curl/8.14.1"))))[1:]
+    # FRED's CDN stalls on browser-like agents it cannot verify; a plain tool agent is served. Since
+    # 2026-12-18 it also refuses about half our requests (403); ALFRED serves the same rows.
+    errs = []
+    for base in ("https://fred.stlouisfed.org/graph/fredgraph.csv?id=",
+                 "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id="):
+        try:
+            text = _get(base + sid, ua="curl/8.14.1")
+            break
+        except Exception as exc:
+            errs.append(f"{base.split('/')[2]}: {exc}")
+    else:
+        raise RuntimeError(f"FRED series {sid}: " + "; ".join(errs))
+    rows = list(csv.reader(io.StringIO(text)))[1:]
     start = dt.date.today() - dt.timedelta(days=365 * YEARS)
     out = [(dt.date.fromisoformat(d), float(v)) for d, v in rows if v not in ("", ".")]
     return [(d, v) for d, v in out if d >= start]
