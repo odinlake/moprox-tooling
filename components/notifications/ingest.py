@@ -30,6 +30,7 @@ DENY_PKGS = {
     "com.beemdevelopment.aegis", "com.azure.authenticator",
     "com.x8bit.bitwarden", "com.bitwarden.authenticator",
     "com.google.android.apps.messaging", "com.android.messaging",
+    "moprox.ha-probe",  # one-off HA diagnostic lines (private-config-ha), not notifications
 }
 OTP = re.compile(
     r"(one[- ]?time|verification|security|login|access)\s*code|\botp\b"
