@@ -178,6 +178,21 @@ case "$ID" in
     ;;
 esac
 
+# The estate access map (which box takes SSH, which must be reached another way) rides in dev's SYSTEM
+# prompt, so it is there on every start: fresh, resumed or rolled over. On 2026-12-19 a fresh session
+# lost minutes trying SSH into Home Assistant, whose agent SSH was withdrawn by design, and the operator
+# asked that these basics be in context from the start. The fact is the single source; edit it there.
+if [ "$ID" = dev ]; then
+  ACCESS_MAP="${MOPROX_DEV_ACCESS_MAP:-/home/mikael/projects/moprox-memory/estate-access-map.md}"
+  if [ -s "$ACCESS_MAP" ]; then
+    PROMPT="$PROMPT
+
+$(awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' "$ACCESS_MAP")"
+  else
+    say "estate access map $ACCESS_MAP missing; starting without it"
+  fi
+fi
+
 if [ "$resume" = 1 ]; then
   kib=$(( $(stat -c%s "$PROJECT_DIR/$sid.jsonl") / 1024 ))
   # Consume the recycle's fork flag (one-shot: removed whether or not the launch succeeds, so a crash
