@@ -1,0 +1,9 @@
+[Unit]
+Description=moprox iPhone steps ingest, every 30 min (HA samples on the hour and half hour)
+
+[Timer]
+OnCalendar=*:05/30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

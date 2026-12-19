@@ -1,0 +1,10 @@
+# iPhone steps (HA sensor.mophone_steps samples in ~/ha-notif/notif.jsonl) -> private-data/health.
+# Pure ETL: no git commit (private-data-sync.timer sweeps it), no Telegram (coach reads the lane).
+[Unit]
+Description=moprox iPhone steps ingest (HA samples -> private-data/health/steps.jsonl)
+
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/health/steps.py

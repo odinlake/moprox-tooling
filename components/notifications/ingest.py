@@ -30,7 +30,6 @@ DENY_PKGS = {
     "com.beemdevelopment.aegis", "com.azure.authenticator",
     "com.x8bit.bitwarden", "com.bitwarden.authenticator",
     "com.google.android.apps.messaging", "com.android.messaging",
-    "moprox.ha-probe",  # one-off HA diagnostic lines (private-config-ha), not notifications
 }
 OTP = re.compile(
     r"(one[- ]?time|verification|security|login|access)\s*code|\botp\b"
@@ -207,6 +206,11 @@ def main():
         if key in seen:
             continue
         seen.add(key)
+        # "moprox.*" lines are estate data riding the same HA -> Syncthing path (packages in
+        # private-config-ha: steps samples, diagnostic probes), not notifications. Their own readers
+        # (e.g. services/health/steps.py) take them from SRC; they never enter this archive.
+        if str(e.get("app") or "").startswith("moprox."):
+            continue
         body = f"{e.get('title') or ''} {e.get('text') or ''}"
         if e.get("app") in DENY_PKGS or OTP.search(body):
             dropped += 1
