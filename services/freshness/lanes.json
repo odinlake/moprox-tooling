@@ -219,6 +219,15 @@
    "field": "last_updated",
    "max_age_h": 24,
    "note": "iPhone pedometer via HA sensor.mophone_steps, every update recorded by private-config-ha packages/steps.yaml and read by services/health/steps.py. The field is the sensor's own last_updated, so a phone whose HA app stops pushing reads stale even while the sampler runs. Added 2026-12-19."
+  },
+  {
+   "name": "blood-pressure",
+   "expected_stale": {"until": "2026-12-27", "why": "lane built 2026-12-19; no data until the operator enables the Companion app's Apple Health blood pressure sensors on his iPhone"},
+   "kind": "jsonl_newest",
+   "glob": "~/projects/private-data/health/bp-samples.jsonl",
+   "field": "last_updated",
+   "max_age_h": 336,
+   "note": "Apple Health BP (OMRON cuff) via HA Companion sensors, every change recorded by private-config-ha packages/blood_pressure.yaml, read by services/health/bp.py. Measured infrequently, hence 14 days. Added 2026-12-19."
   }
  ]
 }

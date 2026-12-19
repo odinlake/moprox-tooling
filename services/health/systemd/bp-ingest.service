@@ -1,0 +1,13 @@
+# Blood pressure (HA Companion Apple Health sensors, via ~/ha-notif/notif.jsonl) -> private-data/health.
+# Pure ETL: no git commit (private-data-sync.timer sweeps it), no Telegram (coach reads the lane).
+[Unit]
+Description=moprox blood pressure ingest (HA samples -> private-data/health/bp.jsonl)
+# Started by bp-ingest.path on every mirror write: a notification burst must not trip the start
+# limit, which would fail the path unit and silently stop the lane.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/health/bp.py

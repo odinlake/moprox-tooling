@@ -1,0 +1,10 @@
+# Rebuild bp.jsonl the moment Syncthing lands a new HA line.
+[Unit]
+Description=moprox blood pressure ingest on HA mirror change
+
+[Path]
+PathChanged=/home/mikael/ha-notif/notif.jsonl
+Unit=bp-ingest.service
+
+[Install]
+WantedBy=paths.target
