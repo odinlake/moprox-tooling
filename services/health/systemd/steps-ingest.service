@@ -2,6 +2,9 @@
 # Pure ETL: no git commit (private-data-sync.timer sweeps it), no Telegram (coach reads the lane).
 [Unit]
 Description=moprox iPhone steps ingest (HA samples -> private-data/health/steps.jsonl)
+# Started by steps-ingest.path on every mirror write: a notification burst must not trip the start
+# limit, which would fail the path unit and silently stop the lane.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
