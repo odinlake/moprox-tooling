@@ -128,7 +128,7 @@ def check_simulator(policy):
         problems.append(f"IAM list-roles failed, so no role was simulated ({err[-160:]})")
     acct = (users or roles or [""])[0].split(":")[4] if (users or roles) else ""
     pol = json.dumps(policy)
-    denied = seen = 0
+    denied = seen = guarded = 0
     skips: list[str] = []
     for arn in (users or []) + (roles or []):
         seen += 1
@@ -138,15 +138,26 @@ def check_simulator(policy):
                            "--resource-policy", pol, "--resource-owner", f"arn:aws:iam::{acct}:root",
                            "--query", "EvaluationResults[].EvalDecision")
         if rc != 0:
-            # MX DEV may not simulate its own guarded roles; the live read probe covers its own. That
-            # is ONE reason a principal lands here; a lost iam:SimulatePrincipalPolicy, a throttle and
-            # an expired session land here too, and they need different acts from the operator. So
-            # keep what the CLI said, not just a count: a bare "(guarded)" asserts the benign cause
-            # for all of them, and the caller cannot tell the dead check from the by-design skip.
             lines = [x for x in err.splitlines() if x.strip()]
             # Head, not tail: the CLI puts the error code and the operation first and the resource
             # ARN last, so `err[-160:]` on a long message keeps the least diagnostic end.
-            skips.append(lines[-1].strip()[:160] if lines else "no stderr")
+            reason = lines[-1].strip()[:160] if lines else "no stderr"
+            skips.append(reason)
+            # The ONE by-design skip: MX DEV's policy (NeverTouchGuardRoles in moprox-agent-dev-chores)
+            # explicitly denies it every IAM action but six reads on roles under /moprox-guard/, including
+            # iam:SimulatePrincipalPolicy. Keyed on the path and the explicit deny, never on names or
+            # a count, so a new guard role stays quiet. Of those roles, moprox-agent-dev is covered
+            # daily by check 2 (the live read probe runs as it); moprox-offsite-upload is simulated
+            # by nothing daily and rests on check 1 (NobodyReads denies every principal) and on the
+            # admin's simulator run in offsite-setup.sh. Any OTHER refusal (another principal, or a
+            # guarded role refused by a throttle or an expired session) means check 3 did not cover
+            # that principal, and that is a problem: the same rule offsite-setup.sh applies.
+            if (":role/moprox-guard/" in arn and "AccessDenied" in err
+                    and "explicit deny" in err):
+                guarded += 1
+            else:
+                problems.append(f"the simulator could not check {arn} ({reason}), "
+                                "so check 3 did not cover it")
             continue
         if any(d == "allowed" for d in out or []):
             problems.append(f"SIMULATOR says {arn} can read the bucket")
@@ -160,9 +171,9 @@ def check_simulator(policy):
                         + (f" — the simulator refused: {why}" if skips else " (none got a decision)"))
     if not seen:
         problems.append("the simulator covered NO principal, so check 3 did not run at all")
-    notes.append(f"simulator: {denied} principals denied, {len(skips)} not simulable"
-                 + (f" ({why})" if skips else ""))
-
+    notes.append(f"simulator: {denied} principals denied, {guarded} guarded "
+                 "(not simulable from MX DEV's role)"
+                 + (f", {len(skips) - guarded} refused ({why})" if len(skips) > guarded else ""))
 
 # ---------------------------------------------------------------- 4. changes
 def check_changes(accepted_until=None):

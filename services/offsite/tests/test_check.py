@@ -114,7 +114,7 @@ rc, errs, out, calls, state = run()
 check("healthy: main() returns 0", rc == 0, (rc, errs))
 check("healthy: errlog.err never called", errs == [], errs)
 check("healthy: stdout starts with the OK line", out.startswith(f"off-site bucket {BUCKET} OK"), out)
-check("healthy: simulator saw both principals", "2 principals denied, 0 not simulable" in out, out)
+check("healthy: simulator saw both principals", "2 principals denied, 0 guarded" in out, out)
 check("healthy: two read probes (canary and newest)", calls.count("s3api head-object") == 2, calls)
 check("healthy: every check called AWS",
       {"s3api get-bucket-policy", "s3api head-object", "iam simulate-principal-policy",
@@ -153,16 +153,42 @@ fails("check 3, simulate returns empty", "no decision for",
       **{"iam simulate-principal-policy": (0, [], "")})
 fails("check 3, simulate returns null", "no decision for",
       **{"iam simulate-principal-policy": (0, None, "")})
-# one guarded principal refused, the other denied: the by-design skip stays a pass
-rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": lambda a: (
-    (254, None, "An error occurred (ThrottlingException) ...: Rate exceeded")
-    if "role/mx-dev" in a[a.index("--policy-source-arn") + 1]
-    else (0, ["explicitDeny", "explicitDeny"], ""))})
-check("check 3, one guarded skip: main() returns 0", rc == 0, (rc, errs, out))
-check("check 3, one guarded skip: noted", "1 principals denied, 1 not simulable" in out, out)
-# ... and WHY it was skipped survives: "guarded" is one of several causes that land in that arm,
-# and the operator's next act differs per cause, so the count alone is not a report.
-check("check 3, one guarded skip: the CLI's reason is in the note", "Rate exceeded" in out, out)
+GUARD = "arn:aws:iam::123456789012:role/moprox-guard/moprox-offsite-upload"
+GUARD_DENY = ("An error occurred (AccessDenied) when calling the SimulatePrincipalPolicy operation: "
+              "User: arn:aws:sts::123456789012:assumed-role/moprox-agent-dev/x is not authorized to "
+              f"perform: iam:SimulatePrincipalPolicy on resource: {GUARD} with an explicit deny in an "
+              "identity-based policy: arn:aws:iam::123456789012:policy/moprox-guard/moprox-agent-dev-chores")
+THROTTLE = (254, None, "An error occurred (ThrottlingException) ...: Rate exceeded")
+
+
+def per_arn(answers):
+    """Simulator answer per --policy-source-arn; principals not named are denied."""
+    return lambda a: answers.get(a[a.index("--policy-source-arn") + 1], (0, ["explicitDeny"] * 2, ""))
+
+
+two_roles = {"iam list-roles": (0, ["arn:aws:iam::123456789012:role/mx-dev", GUARD], "")}
+# a guard-path role refused with the explicit deny, the others denied: the by-design skip is a pass
+rc, errs, out, _, _ = run(**two_roles, **{"iam simulate-principal-policy":
+                                          per_arn({GUARD: (254, None, GUARD_DENY)})})
+check("check 3, guarded skip: main() returns 0", rc == 0, (rc, errs, out))
+check("check 3, guarded skip: no err", errs == [], errs)
+check("check 3, guarded skip: noted", "2 principals denied, 1 guarded" in out, out)
+# the same guard-path role refused by a throttle: it was not covered, and that is loud
+fails("check 3, guarded role throttled", GUARD, **two_roles,
+      **{"iam simulate-principal-policy": per_arn({GUARD: THROTTLE})})
+# an ordinary principal throttled: a problem, and the ARN and the CLI's reason reach the err
+rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": per_arn(
+    {"arn:aws:iam::123456789012:role/mx-dev": THROTTLE})})
+check("check 3, ordinary principal throttled: main() returns 1", rc == 1, (rc, errs, out))
+check("check 3, ordinary principal throttled: ARN and reason in the err",
+      any("role/mx-dev" in e and "Rate exceeded" in e for e in errs), errs)
+# the shape this guard exists for: many roles, all but one refused off the guard path, one denied
+many = [f"arn:aws:iam::123456789012:role/r{i}" for i in range(11)]
+rc, errs, out, _, _ = run(**{"iam list-roles": (0, many, ""), "iam simulate-principal-policy":
+                             per_arn({r: (254, None, GUARD_DENY.replace(GUARD, r)) for r in many})})
+check("check 3, 11 of 12 refused off the guard path: main() returns 1", rc == 1, (rc, errs, out))
+check("check 3, 11 of 12 refused: each refused role named",
+      all(any(r + " (" in e for e in errs) for r in many), errs)
 rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": lambda a: (
     254, None, "An error occurred (AccessDenied) when calling the SimulatePrincipalPolicy "
     "operation: not authorized to perform: iam:SimulatePrincipalPolicy"

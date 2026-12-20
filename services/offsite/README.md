@@ -12,7 +12,11 @@ setup and recovery: moprox-homelab `host/offsite.md`.
 2. a real read (HEAD on `canary/probe.txt` and on the newest backup) is NOT refused with 403
    (S3 checks permission before storage class, so this tests the Deep Archive objects too);
 3. IAM's policy simulator says any user or role can read, or the user/role list cannot be read and
-   nobody was simulated, or no principal at all got a decision from the simulator (MX DEV cannot simulate its own guarded roles; check 2 covers its own);
+   nobody was simulated, or no principal at all got a decision from the simulator, or any principal
+   could not be simulated other than a role under path `/moprox-guard/` refused with an explicit deny
+   (MX DEV may not simulate those by design: check 2 covers moprox-agent-dev; moprox-offsite-upload
+   rests on check 1's NobodyReads Deny, which applies to every principal, and on the admin's
+   simulator run in offsite-setup.sh);
 4. CloudTrail shows a Put/Delete/Create/Restore on the bucket in the last 26 h;
 5. the newest monthly set is over 38 days old, lacks its MANIFEST.tsv, or is under 70% of the one
    before.
