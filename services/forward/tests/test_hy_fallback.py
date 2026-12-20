@@ -80,5 +80,19 @@ NOW[0] += 1200
 ma.checks(state)
 check("recovered: stamped, no new warning", state["_hy_checked"] == NOW[0] and len(warns) == 2)
 
+# 5. No reading in the state at all -- a fresh host, or a state file reread as {} after a truncated
+# write. The first refusal must be quiet (that is what case 2 buys), and the warning must still
+# arrive once the check has really been blind for 24 h, dated from that first refusal.
+up["fred.stlouisfed.org"] = up["alfred.stlouisfed.org"] = False
+warns.clear()
+start = NOW[0]
+state = {}
+ma.checks(state)
+check("no reading yet: first refusal is quiet", warns == [] and "_hy_warned" not in state)
+NOW[0] = start + 25 * 3600
+ma.checks(state)
+check("no reading yet: blind 25 h warns, dated from the first refusal",
+      len(warns) == 1 and "for 25 h" in warns[0])
+
 print("FAIL: " + ", ".join(bad) if bad else "PASS")
 sys.exit(1 if bad else 0)

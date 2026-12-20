@@ -151,12 +151,19 @@ def checks(state):
             h = hy_spread()
             state["_hy_checked"] = now
         except Exception as exc:
-            age = (now - checked) / 3600
-            if now - checked > HY_STALE_S and now - float(state.get("_hy_warned", 0)) >= HY_WARN_EVERY_S:
+            # `_hy_checked` is absent until the first reading ever lands -- a fresh host, or a state
+            # file reread as {} after a truncated write -- and its 0 default is not an instant. Read
+            # as one it dated the blindness to the epoch (499377 h on 2026-12-20) and warned on the
+            # FIRST transient refusal, which is what HY_STALE_S exists to prevent. Anchor instead on
+            # the first refusal seen; once a reading lands, `checked` shadows the anchor for good.
+            since = checked or state.setdefault("_hy_blind_since", now)
+            age = (now - since) / 3600
+            if now - since > HY_STALE_S and now - float(state.get("_hy_warned", 0)) >= HY_WARN_EVERY_S:
                 errlog.warn(f"market-alert: no HY spread for {age:.0f} h, the credit check is blind", exc)
                 state["_hy_warned"] = now
             else:
-                print(f"market-alert: no HY spread this run, last reading {age:.1f} h old ({exc})")
+                seen = f"last reading {age:.1f} h old" if checked else f"no reading yet, {age:.1f} h blind"
+                print(f"market-alert: no HY spread this run, {seen} ({exc})")
     if h and (h[0] >= HY_LEVEL or (h[0] - h[1]) * 100 >= HY_JUMP_BP):
         tier = 2 if h[0] >= HY_LEVEL + 2 else 1
         out.append((f"HY:{h[2]}", tier, f"US junk-bond spread {h[0]:.2f}%, "
