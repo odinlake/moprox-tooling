@@ -13,7 +13,8 @@ the read lock. This runs on claude-dev as MX DEV's read-only AWS role and checks
      (403). S3 checks permission before storage class, so this is a true test even on Deep Archive.
   3. a second opinion: IAM's policy simulator, for every user and role it may simulate, with the
      live bucket policy; nobody may be allowed to read.
-  4. changes: CloudTrail management events on the bucket in the last 26 hours (who changed what).
+  4. changes: CloudTrail management events on the bucket in the last 26 hours (who changed what),
+     minus those before a --accept-changes baseline (taken once at install).
   5. freshness: the newest monthly set (first Sunday) is under 38 days old, has its manifest, and
      is not much smaller than the one before.
 
@@ -33,6 +34,9 @@ MIN_LOCK_DAYS = 180
 MAX_AGE_DAYS = 38   # monthly, first Sunday: gaps are 28 or 35 days, plus a few days' grace
 STATE = Path.home() / ".local/state/offsite-check.json"
 DRY = "--dry-run" in sys.argv
+# --accept-changes: record "now" as reviewed, so CloudTrail changes up to now are not reported again
+# (used once after the operator's own setup run).
+ACCEPT = "--accept-changes" in sys.argv
 problems: list[str] = []
 notes: list[str] = []
 
@@ -138,8 +142,11 @@ def check_simulator(policy):
 
 
 # ---------------------------------------------------------------- 4. changes
-def check_changes():
-    since = (datetime.now(timezone.utc) - timedelta(hours=26)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def check_changes(accepted_until=None):
+    start = datetime.now(timezone.utc) - timedelta(hours=26)
+    if accepted_until:
+        start = max(start, datetime.fromisoformat(accepted_until) + timedelta(seconds=1))
+    since = start.strftime("%Y-%m-%dT%H:%M:%SZ")
     rc, out, err = aws("cloudtrail", "lookup-events", "--start-time", since, "--lookup-attributes",
                        f"AttributeKey=ResourceName,AttributeValue={BUCKET}", "--max-results", "50")
     if rc != 0:
@@ -195,17 +202,21 @@ def main():
     probe("canary/probe.txt")
     if newest:
         probe(newest)
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    now = datetime.now(timezone.utc).isoformat()
+    if ACCEPT:
+        state["changes_accepted_until"] = now
     if policy:
         check_simulator(policy)
         digest = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()
-        state = json.loads(STATE.read_text()) if STATE.exists() else {}
         if state.get("policy_sha256") and state["policy_sha256"] != digest:
             problems.append("the bucket policy CHANGED since the last check (compare CloudTrail PutBucketPolicy)")
-        if not DRY:
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            STATE.write_text(json.dumps({"policy_sha256": digest,
-                                         "checked": datetime.now(timezone.utc).isoformat()}))
-    check_changes()
+        state["policy_sha256"] = digest
+    check_changes(state.get("changes_accepted_until"))
+    if not DRY:
+        state["checked"] = now
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(state))
     for p in problems:
         errlog.err(f"off-site bucket {BUCKET}: {p}")
     if not problems:

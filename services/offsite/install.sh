@@ -9,5 +9,7 @@ PROD="${PROD:-/opt/moprox-tooling}"
 sudo install -o root -g root -m0644 "$HERE/offsite-check.service" /etc/systemd/system/offsite-check.service
 sudo install -o root -g root -m0644 "$HERE/offsite-check.timer"   /etc/systemd/system/offsite-check.timer
 sudo systemctl daemon-reload
+# First install only: take the setup's own CloudTrail changes as reviewed, so day one is not an alarm.
+[ -f "$HOME/.local/state/offsite-check.json" ] || python3 "$PROD/services/offsite/check.py" --accept-changes
 sudo systemctl start offsite-check.service && echo "first run clean" || echo "first run reported problems: journalctl -u offsite-check -n 30" >&2
 sudo systemctl enable --now offsite-check.timer
