@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """offsite-check -- daily proof that the off-site backup bucket is still write-only and fresh.
 
-The bucket (moprox-backups, eu-west-2) holds the Proxmox host's weekly last-resort copy of every
+The bucket (moprox-backups, eu-west-2) holds the Proxmox host's monthly last-resort copy of every
 guest (moprox-homelab host/offsite.md). Nobody may read it until the operator's admin account lifts
 the read lock. This runs on claude-dev as MX DEV's read-only AWS role and checks:
 
@@ -14,8 +14,8 @@ the read lock. This runs on claude-dev as MX DEV's read-only AWS role and checks
   3. a second opinion: IAM's policy simulator, for every user and role it may simulate, with the
      live bucket policy; nobody may be allowed to read.
   4. changes: CloudTrail management events on the bucket in the last 26 hours (who changed what).
-  5. freshness: the newest weekly set is under 8 days old, has its manifest, and is not much
-     smaller than the week before.
+  5. freshness: the newest monthly set (first Sunday) is under 38 days old, has its manifest, and
+     is not much smaller than the one before.
 
 Every problem goes to the journal at priority err (errlog), which logscan turns into an incident;
 a clean run logs one info line. `--dry-run` does not save the policy fingerprint.
@@ -30,6 +30,7 @@ import errlog  # noqa: E402
 BUCKET = "moprox-backups"
 REGION = "eu-west-2"
 MIN_LOCK_DAYS = 180
+MAX_AGE_DAYS = 38   # monthly, first Sunday: gaps are 28 or 35 days, plus a few days' grace
 STATE = Path.home() / ".local/state/offsite-check.json"
 DRY = "--dry-run" in sys.argv
 problems: list[str] = []
@@ -169,12 +170,12 @@ def check_fresh():
             if name != "MANIFEST.tsv" and (w["newest"] is None or o["s"] > 0):
                 w["newest"] = o["k"]
     if not weeks:
-        problems.append("no weekly upload in the bucket yet")
+        problems.append("no monthly upload in the bucket yet")
         return None
     order = sorted(weeks)
     last = order[-1]
     age = (datetime.now(timezone.utc).date() - datetime.strptime(last, "%Y-%m-%d").date()).days
-    if age > 8:
+    if age > MAX_AGE_DAYS:
         problems.append(f"newest off-site upload is {age} days old ({last})")
     if not weeks[last]["manifest"]:
         problems.append(f"week {last} has no MANIFEST.tsv: the upload did not finish")
@@ -183,8 +184,8 @@ def check_fresh():
         if weeks[last]["bytes"] < 0.7 * prev["bytes"]:
             problems.append(f"week {last} is {weeks[last]['bytes'] / 1e9:.1f} GB, under 70% of "
                             f"{order[-2]} ({prev['bytes'] / 1e9:.1f} GB)")
-    notes.append(f"newest week {last}: {weeks[last]['n']} objects, {weeks[last]['bytes'] / 1e9:.1f} GB, "
-                 f"{len(order)} weeks held")
+    notes.append(f"newest set {last}: {weeks[last]['n']} objects, {weeks[last]['bytes'] / 1e9:.1f} GB, "
+                 f"{len(order)} sets held")
     return weeks[last]["newest"]
 
 
