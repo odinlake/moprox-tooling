@@ -1,0 +1,10 @@
+[Unit]
+Description=offsite-check daily
+
+[Timer]
+OnCalendar=*-*-* 07:10 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

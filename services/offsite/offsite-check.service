@@ -1,0 +1,14 @@
+# offsite-check: daily proof the off-site backup bucket is write-only and fresh (README.md here).
+[Unit]
+Description=offsite-check: off-site backup bucket still locked against reads, and fresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/offsite/check.py
+TimeoutStartSec=15min
