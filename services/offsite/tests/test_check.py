@@ -155,10 +155,22 @@ fails("check 3, simulate returns null", "no decision for",
       **{"iam simulate-principal-policy": (0, None, "")})
 # one guarded principal refused, the other denied: the by-design skip stays a pass
 rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": lambda a: (
-    (254, None, "AccessDenied") if "role/mx-dev" in a[a.index("--policy-source-arn") + 1]
+    (254, None, "An error occurred (ThrottlingException) ...: Rate exceeded")
+    if "role/mx-dev" in a[a.index("--policy-source-arn") + 1]
     else (0, ["explicitDeny", "explicitDeny"], ""))})
 check("check 3, one guarded skip: main() returns 0", rc == 0, (rc, errs, out))
 check("check 3, one guarded skip: noted", "1 principals denied, 1 not simulable" in out, out)
+# ... and WHY it was skipped survives: "guarded" is one of several causes that land in that arm,
+# and the operator's next act differs per cause, so the count alone is not a report.
+check("check 3, one guarded skip: the CLI's reason is in the note", "Rate exceeded" in out, out)
+rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": lambda a: (
+    254, None, "An error occurred (AccessDenied) when calling the SimulatePrincipalPolicy "
+    "operation: not authorized to perform: iam:SimulatePrincipalPolicy"
+    if "role/mx-dev" in a[a.index("--policy-source-arn") + 1]
+    else "An error occurred (ThrottlingException) ...: Rate exceeded")})
+check("check 3, all refused: main() returns 1", rc == 1, (rc, errs, out))
+check("check 3, all refused: every distinct reason reaches the err",
+      any("AccessDenied" in e and "ThrottlingException" in e for e in errs), errs)
 
 # ---- 4. changes: a PutBucketPolicy in CloudTrail
 fails("check 4, CloudTrail PutBucketPolicy", "bucket configuration changed: PutBucketPolicy",

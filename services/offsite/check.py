@@ -128,7 +128,8 @@ def check_simulator(policy):
         problems.append(f"IAM list-roles failed, so no role was simulated ({err[-160:]})")
     acct = (users or roles or [""])[0].split(":")[4] if (users or roles) else ""
     pol = json.dumps(policy)
-    denied = skipped = seen = 0
+    denied = seen = 0
+    skips: list[str] = []
     for arn in (users or []) + (roles or []):
         seen += 1
         rc, out, err = aws("iam", "simulate-principal-policy", "--policy-source-arn", arn,
@@ -137,8 +138,15 @@ def check_simulator(policy):
                            "--resource-policy", pol, "--resource-owner", f"arn:aws:iam::{acct}:root",
                            "--query", "EvaluationResults[].EvalDecision")
         if rc != 0:
-            # MX DEV may not simulate its own guarded roles; the live read probe covers its own.
-            skipped += 1
+            # MX DEV may not simulate its own guarded roles; the live read probe covers its own. That
+            # is ONE reason a principal lands here; a lost iam:SimulatePrincipalPolicy, a throttle and
+            # an expired session land here too, and they need different acts from the operator. So
+            # keep what the CLI said, not just a count: a bare "(guarded)" asserts the benign cause
+            # for all of them, and the caller cannot tell the dead check from the by-design skip.
+            lines = [x for x in err.splitlines() if x.strip()]
+            # Head, not tail: the CLI puts the error code and the operation first and the resource
+            # ARN last, so `err[-160:]` on a long message keeps the least diagnostic end.
+            skips.append(lines[-1].strip()[:160] if lines else "no stderr")
             continue
         if any(d == "allowed" for d in out or []):
             problems.append(f"SIMULATOR says {arn} can read the bucket")
@@ -146,11 +154,14 @@ def check_simulator(policy):
             denied += 1
         else:
             problems.append(f"the simulator returned no decision for {arn}, so it was not checked")
+    why = "; ".join(sorted(set(skips)))
     if seen and not denied:
-        problems.append("check 3 evaluated NO principal (all refused or undecided), so it did not run")
+        problems.append(f"check 3 evaluated NO principal of {seen}, so it did not run"
+                        + (f" — the simulator refused: {why}" if skips else " (none got a decision)"))
     if not seen:
         problems.append("the simulator covered NO principal, so check 3 did not run at all")
-    notes.append(f"simulator: {denied} principals denied, {skipped} not simulable (guarded)")
+    notes.append(f"simulator: {denied} principals denied, {len(skips)} not simulable"
+                 + (f" ({why})" if skips else ""))
 
 
 # ---------------------------------------------------------------- 4. changes
