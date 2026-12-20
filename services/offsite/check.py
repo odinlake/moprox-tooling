@@ -12,7 +12,8 @@ the read lock. This runs on claude-dev as MX DEV's read-only AWS role and checks
   2. a real read: HEAD on the tiny probe object and on the newest backup object must be refused
      (403). S3 checks permission before storage class, so this is a true test even on Deep Archive.
   3. a second opinion: IAM's policy simulator, for every user and role it may simulate, with the
-     live bucket policy; nobody may be allowed to read.
+     live bucket policy; nobody may be allowed to read. A principal list that cannot be read, or
+     that leaves nobody to simulate, is itself a problem: this check did not run.
   4. changes: CloudTrail management events on the bucket in the last 26 hours (who changed what),
      minus those before a --accept-changes baseline (taken once at install).
   5. freshness: the newest monthly set (first Sunday) is under 38 days old, has its manifest, and
@@ -118,13 +119,18 @@ def probe(key):
 
 # ---------------------------------------------------------------- 3. the simulator
 def check_simulator(policy):
-    rc, users, _ = aws("iam", "list-users", "--query", "Users[].Arn")
-    rc2, roles, _ = aws("iam", "list-roles", "--query",
-                        "Roles[?!starts_with(Path,`/aws-service-role/`)].Arn")
+    rc, users, err = aws("iam", "list-users", "--query", "Users[].Arn")
+    if rc != 0:
+        problems.append(f"IAM list-users failed, so no user was simulated ({err[-160:]})")
+    rc, roles, err = aws("iam", "list-roles", "--query",
+                         "Roles[?!starts_with(Path,`/aws-service-role/`)].Arn")
+    if rc != 0:
+        problems.append(f"IAM list-roles failed, so no role was simulated ({err[-160:]})")
     acct = (users or roles or [""])[0].split(":")[4] if (users or roles) else ""
     pol = json.dumps(policy)
-    denied = skipped = 0
+    denied = skipped = seen = 0
     for arn in (users or []) + (roles or []):
+        seen += 1
         rc, out, err = aws("iam", "simulate-principal-policy", "--policy-source-arn", arn,
                            "--action-names", "s3:GetObject", "s3:GetObjectVersion",
                            "--resource-arns", f"arn:aws:s3:::{BUCKET}/probe",
@@ -138,6 +144,8 @@ def check_simulator(policy):
             problems.append(f"SIMULATOR says {arn} can read the bucket")
         else:
             denied += 1
+    if not seen:
+        problems.append("the simulator covered NO principal, so check 3 did not run at all")
     notes.append(f"simulator: {denied} principals denied, {skipped} not simulable (guarded)")
 
 
