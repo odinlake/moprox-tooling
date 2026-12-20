@@ -146,6 +146,19 @@ fails("check 3, list-roles refused", "IAM list-roles failed",
       **{"iam list-roles": (254, None, "AccessDenied")})
 fails("check 3, nobody to simulate", "covered NO principal",
       **{"iam list-users": (0, [], ""), "iam list-roles": (0, [], "")})
+# ... and the same hole on the per-principal call: a simulator that evaluated nobody is no pass
+fails("check 3, every simulate refused", "evaluated NO principal",
+      **{"iam simulate-principal-policy": (254, None, "AccessDenied")})
+fails("check 3, simulate returns empty", "no decision for",
+      **{"iam simulate-principal-policy": (0, [], "")})
+fails("check 3, simulate returns null", "no decision for",
+      **{"iam simulate-principal-policy": (0, None, "")})
+# one guarded principal refused, the other denied: the by-design skip stays a pass
+rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": lambda a: (
+    (254, None, "AccessDenied") if "role/mx-dev" in a[a.index("--policy-source-arn") + 1]
+    else (0, ["explicitDeny", "explicitDeny"], ""))})
+check("check 3, one guarded skip: main() returns 0", rc == 0, (rc, errs, out))
+check("check 3, one guarded skip: noted", "1 principals denied, 1 not simulable" in out, out)
 
 # ---- 4. changes: a PutBucketPolicy in CloudTrail
 fails("check 4, CloudTrail PutBucketPolicy", "bucket configuration changed: PutBucketPolicy",

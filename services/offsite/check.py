@@ -142,8 +142,12 @@ def check_simulator(policy):
             continue
         if any(d == "allowed" for d in out or []):
             problems.append(f"SIMULATOR says {arn} can read the bucket")
-        else:
+        elif out:
             denied += 1
+        else:
+            problems.append(f"the simulator returned no decision for {arn}, so it was not checked")
+    if seen and not denied:
+        problems.append("check 3 evaluated NO principal (all refused or undecided), so it did not run")
     if not seen:
         problems.append("the simulator covered NO principal, so check 3 did not run at all")
     notes.append(f"simulator: {denied} principals denied, {skipped} not simulable (guarded)")
