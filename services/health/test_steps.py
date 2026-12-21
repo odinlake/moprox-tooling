@@ -75,5 +75,18 @@ def test_repeats_are_not_reports():
     assert [(r["date"], r["steps"]) for r in rows] == [("2026-12-11", 14831), ("2026-12-13", 300)]
 
 
+def test_early_stop_is_partial():
+    st = lambda iso, n: {"table": "statistics", "entity": steps.STEPS, "start": iso, "state": n, "sum": 0}
+    rows = steps.daily([], "2026-12-21", [st("2026-10-14T16:00:00+00:00", 10730),
+                                          st("2026-10-24T07:00:00+00:00", 382)])
+    assert [(r["date"], r["steps"], r["last_report"], r["partial"]) for r in rows] == [
+        ("2026-10-14", 10730, "17:00", False), ("2026-10-24", 382, "08:00", True)], rows
+    # a day whose only report is the post-midnight 0 must not read as a complete zero day
+    s = {"last_updated": "2026-12-20T05:38:00+00:00", "steps": 0, "distance": None,
+         "distance_unit": None, "floors_ascended": None}
+    r = steps.daily([s], "2026-12-21")[0]
+    assert (r["steps"], r["last_report"], r["partial"]) == (0, "05:38", True), r
+
+
 if __name__ == "__main__":
-    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); print("ok")
+    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); test_early_stop_is_partial(); print("ok")

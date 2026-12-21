@@ -21,8 +21,9 @@ steps-ha-statistics.jsonl and used for a day only when no raw reading beats them
 dump is idempotent.
 
 A reading is the count for the day of its own last_updated in Europe/London: the app computes
-"today" when it pushes. The day's figure is the largest reading of that day. The newest day is
-still running, so its row carries partial=true.
+"today" when it pushes. The day's figure is the count at the phone's last report that day: a floor,
+not a total, since steps after it are lost. `last_report` says when that was (local HH:MM).
+partial=true marks today (still counting) and any past day last reported before 12:00 local.
 """
 import datetime as dt
 import json
@@ -43,6 +44,9 @@ DAILY = OUT / "steps.jsonl"
 APP = "moprox.steps"
 TZ = ZoneInfo("Europe/London")
 SOURCE = "iphone-pedometer via HA sensor.mophone_steps"
+# A count last reported before midday cannot be a day's total. 12 sits in the gap of the observed
+# distribution (2026-12-21, 50 past days: local hours 08, 08, 11, then nothing below 12).
+EARLY_STOP_HOUR = 12
 
 
 def _num(v):
@@ -159,7 +163,10 @@ def _changed(seq):
 
 
 def daily(samples, today, stats=()):
-    """Day figure = the largest running count REPORTED that day (repeats dropped, see _changed).
+    """Day figure = the largest running count REPORTED that day (repeats dropped, see _changed),
+    i.e. the count at the last report: a floor, not a full day's total. `last_report` is the local
+    time of that report (for ha-* rows, the start of the statistic period it fell in). `partial` is
+    true for today and for a past day whose last report came before EARLY_STOP_HOUR local.
     Raw readings first; HA statistics fill days with no raw reading (before ~10 days ago). Days
     with no report get no row: unknown, not zero and not yesterday's figure. Not `sum`: HA misses
     the midnight reset when a day's first report exceeds the previous total (2026-12-11)."""
@@ -192,7 +199,9 @@ def daily(samples, today, stats=()):
     out = []
     for d in sorted(rows):
         r = rows[d]
-        r["partial"] = d >= today
+        last = dt.datetime.fromisoformat(r["at"]).astimezone(TZ)
+        r["last_report"] = last.strftime("%H:%M")
+        r["partial"] = d >= today or last.hour < EARLY_STOP_HOUR
         r["source"] = SOURCE
         out.append(r)
     return out
