@@ -69,6 +69,7 @@
       "mcp__agent-write__replace_agent_doc": "only a doc you created in /agent/exercise",
       "mcp__mcp-google__get_gmail_attachment_content": "saves to local disk: use a recent attachment, then delete the file",
       "mcp__mcp-google__get_drive_file_download_url": "saves to local disk: use a small recent Drive file (e.g. a .txt from search_drive_files with order_by='modifiedTime desc'), then delete the file",
+      "mcp__webscout__save_session": "exercise the REFUSAL only, which writes nothing: open_session on a public Wikipedia page (never site=, never a substack.com page), call save_session(session, domain='substack.com'), then close. ok=true if it answers 'the tab is on en.wikipedia.org, not substack.com; not saved'; if it says 'saved', report ok=false: its guard is broken and a stored login was overwritten",
       "mcp__webscout__click": "in a session YOU opened with open_session on a public page (e.g. https://en.wikipedia.org/wiki/Special:Random); close it when done",
       "mcp__webscout__fill": "in a session YOU opened with open_session on a public page (e.g. https://en.wikipedia.org/wiki/Special:Random); close it when done; never submit a form",
       "mcp__webscout__press": "in a session YOU opened with open_session on a public page (e.g. https://en.wikipedia.org/wiki/Special:Random); close it when done",
