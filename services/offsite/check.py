@@ -129,7 +129,8 @@ def check_simulator(policy):
     acct = (users or roles or [""])[0].split(":")[4] if (users or roles) else ""
     pol = json.dumps(policy)
     denied = seen = guarded = 0
-    skips: list[str] = []
+    skips: list[str] = []      # every refusal, for the nobody-got-a-decision line
+    refusals: list[str] = []   # only the ones that are a problem, so the note quotes their reasons
     for arn in (users or []) + (roles or []):
         seen += 1
         rc, out, err = aws("iam", "simulate-principal-policy", "--policy-source-arn", arn,
@@ -156,6 +157,7 @@ def check_simulator(policy):
                     and "explicit deny" in err):
                 guarded += 1
             else:
+                refusals.append(reason)
                 problems.append(f"the simulator could not check {arn} ({reason}), "
                                 "so check 3 did not cover it")
             continue
@@ -173,7 +175,7 @@ def check_simulator(policy):
         problems.append("the simulator covered NO principal, so check 3 did not run at all")
     notes.append(f"simulator: {denied} principals denied, {guarded} guarded "
                  "(not simulable from MX DEV's role)"
-                 + (f", {len(skips) - guarded} refused ({why})" if len(skips) > guarded else ""))
+                 + (f", {len(refusals)} refused ({'; '.join(sorted(set(refusals)))})" if refusals else ""))
 
 # ---------------------------------------------------------------- 4. changes
 def check_changes(accepted_until=None):

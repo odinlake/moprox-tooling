@@ -176,6 +176,14 @@ check("check 3, guarded skip: noted", "2 principals denied, 1 guarded" in out, o
 # the same guard-path role refused by a throttle: it was not covered, and that is loud
 fails("check 3, guarded role throttled", GUARD, **two_roles,
       **{"iam simulate-principal-policy": per_arn({GUARD: THROTTLE})})
+# a by-design skip and a real refusal in the SAME run: the note's refused clause must quote the
+# refused principal's reason and not the guarded one's, or the operator reads the benign cause as
+# the refusal (the two reasons are both 160-char heads of an "An error occurred (...)" message).
+rc, errs, out, _, _ = run(**two_roles, **{"iam simulate-principal-policy": per_arn(
+    {GUARD: (254, None, GUARD_DENY), "arn:aws:iam::123456789012:role/mx-dev": THROTTLE})})
+check("check 3, guarded + refused: counted apart", "1 guarded" in out and "1 refused" in out, out)
+check("check 3, guarded + refused: only the refusal's reason is quoted",
+      "Rate exceeded" in out and GUARD_DENY[:60] not in out, out)
 # an ordinary principal throttled: a problem, and the ARN and the CLI's reason reach the err
 rc, errs, out, _, _ = run(**{"iam simulate-principal-policy": per_arn(
     {"arn:aws:iam::123456789012:role/mx-dev": THROTTLE})})
