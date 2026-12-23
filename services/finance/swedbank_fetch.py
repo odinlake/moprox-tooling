@@ -12,7 +12,8 @@ private-data/statements/swedbank/<account>.jsonl and never deleted, so history a
 bank's window.
 
 Auth is an RS256 JWT signed with the app's private key (kid = application id) — no refresh dance;
-the SESSION is what expires, on 2026-12-23, and re-authorising it needs BankID in a browser.
+the SESSION is what expires, 180 days after each approval, and renewing it needs the operator's
+BankID. To renew: `swedbank_reauth.py start` beside this file; its docstring is the runbook.
 
     swedbank_fetch.py            incremental: from the newest stored booking date, minus a few days
     swedbank_fetch.py --full     ask for the whole window the bank still allows
@@ -39,6 +40,7 @@ DERIVED = PRIV / "finance/swedbank.json"
 # and re-fetching is free next to losing one.
 OVERLAP_DAYS = int(os.environ.get("SWEDBANK_OVERLAP_DAYS", "5"))
 TIMEOUT = 45
+REAUTH = "/opt/moprox-tooling/services/finance/swedbank_reauth.py start"
 
 
 def env():
@@ -304,7 +306,7 @@ def counterparty(t):
     return (t.get("note") or "").strip()[:60] or "?"
 
 
-def derive(accounts, store):
+def derive(accounts, store, consent_expires):
     """Aggregates for the gated /finance dashboard. SEK only, kept apart from the GBP dataset —
     mixing currencies in one total is the one thing this must never do."""
     months, by_account, merchants, recent = {}, {}, {}, []
@@ -357,7 +359,7 @@ def derive(accounts, store):
         "window_note": ("Swedbank serves a rolling 90-day window; rows older than that exist only "
                         "because this fetcher stored them. Nothing before 2026-05-17 was ever "
                         "retrievable — the consent predates the fetcher by seven weeks."),
-        "consent_expires": "2026-12-23",
+        "consent_expires": consent_expires,
         "n_txns": sum(a["n"] for a in by_account.values()),
         "kinds_note": ("spend/fee/transfer/income are classified from remittance_information — "
                        "Swedbank names the account holder as counterparty on transfers, so the "
@@ -393,7 +395,7 @@ def main():
     s = api(cfg, tok, "/sessions/" + sess["session_id"])
     if s.get("status") != "AUTHORIZED":
         errlog.err(f"swedbank: session {sess['session_id']} is {s.get('status')}, not AUTHORIZED — "
-                   f"re-authorise with BankID; no transactions can be fetched")
+                   f"no transactions can be fetched. To renew with BankID: {REAUTH}")
         return 1
     # THE 21-DAY LEAD IS FOR A READER THAT DOES NOT EXIST AT warn LEVEL. Re-authorising needs
     # BankID in a browser -- the operator's hands on a phone, which this process cannot schedule --
@@ -412,7 +414,8 @@ def main():
         left = (datetime.fromisoformat(valid.replace("Z", "+00:00")).date() - date.today()).days
         if left < 21:
             errlog.err(f"swedbank: consent expires in {left} days ({valid[:10]}) — re-auth needs "
-                       f"BankID in a browser, and the lane goes silent the moment it lapses")
+                       f"BankID in a browser, and the lane goes silent the moment it lapses. "
+                       f"To renew: {REAUTH}")
     else:
         # The other arm of the same silence: with no valid_until there is no countdown at all, so
         # the only record of the deadline is this file's docstring, which nothing reads either.
@@ -474,7 +477,7 @@ def main():
                        f"at booking_date {bad} — transactions are MISSING from the store before "
                        f"that date, and the bank's 90-day window means they may be unrecoverable")
 
-    out = derive(accounts, store)
+    out = derive(accounts, store, valid[:10] or "unknown")
     # Partial failure still writes: the accounts that DID fetch are real and their rows would
     # otherwise be dropped on the floor. But the artifact says which ones are stale, so a consumer
     # is never handed a total that quietly excludes an account, and the run still exits non-zero so
