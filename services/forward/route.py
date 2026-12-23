@@ -172,7 +172,7 @@ def handle(agent, rec):
         reply = run_agent("valet",
             "The operator sent you (#valet) this about the morning brief / news / their interests:\n%r\n\n"
             "%s\n\nReply briefly. If they're telling you what to surface more/less of, UPDATE your "
-            "valet-memory.md so future briefs reflect it, and confirm. Start with #valet."
+            "notebook.md so future briefs reflect it, and confirm. Start with #valet."
             % (text, HISTORY_NOTE), timeout=300)
         _reply("valet", reply, reply_to, started)
     elif agent == "theming":

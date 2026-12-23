@@ -32,6 +32,8 @@ EnvironmentFile=-/home/mikael/.config/claude-dev/agent.env
 UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 WorkingDirectory=/home/mikael/projects/private-data/agents/axis
 ExecStartPre=/usr/bin/flock /home/mikael/.config/claude-dev/.trust.lock /usr/local/bin/moprox-ensure-folder-trust
+# Agent-is-its-directory check (services/agents/check_agent_dirs.py): logs at err, never blocks.
+ExecStartPre=-/usr/bin/python3 /opt/moprox-tooling/services/agents/check_agent_dirs.py .
 ExecStartPre=/usr/local/bin/moprox-creds-check --gate
 ExecStartPre=/bin/sh -c 'n=0; until curl -sS --max-time 5 -o /dev/null https://api.anthropic.com/ 2>/dev/null; do n=$((n+1)); [ "$n" -ge 30 ] && echo "moprox-axis: no egress to api.anthropic.com after ~60s" >&2 && exit 1; sleep 2; done'
 ExecStartPre=/bin/mkdir -p /home/mikael/.local/state/moprox-dev /home/mikael/.claude/projects/-home-mikael-projects-private-data-agents-axis

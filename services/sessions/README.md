@@ -232,7 +232,8 @@ restart; the weekly cycle archives it first. Unbounded intra-week — check `du 
 `private-data/agents/coach`. That directory is the whole trick: Claude Code auto-loads `CLAUDE.md`
 from the directory it starts in, so starting there is what makes the session **coach** rather than a
 generic assistant: persona, `@training-context.md`, `@part_c_gaps.md` and the durable
-`@coach-memory.md` all come with it. `moprox-dev-launch` supplies the session name and a system
+`@notebook.md` all come with it, because every agent keeps all of its files as real files in its own
+directory (see `services/agents/check_agent_dirs.py`). `moprox-dev-launch` supplies the session name and a system
 prompt that reframes the persona for a conversation (its Telegram lane is one-shot, one-post-per-
 session; this is a thread that persists), points it at the health lanes as well as the training
 ones, and carries the standing hints-log directive.
@@ -242,9 +243,10 @@ Same privilege as the dev sessions, deliberately (operator, 2026-09-08): full by
 Telegram lane, which runs `acceptEdits` behind a tool allowlist and `DEV_DENY`. The two lanes are
 the same agent with the same notebook but not the same reach.
 
-**The notebook has two writers.** `coach-memory.md` is written by this session and by every
+**The notebook has two writers.** `notebook.md` is written by this session and by every
 one-shot `claude -p` coach invocation. A long-lived session holds a copy from startup, so the system
-prompt tells it to re-read immediately before editing. There is no lock; the mitigation is
+prompt tells it to re-read immediately before editing and to make small Edit changes, never a
+whole-file Write. There is no lock; the mitigation is
 instruction, and a lost learning would be quiet.
 
 **Transcripts share a project dir with the one-shots** (255 of them at the time of writing), which

@@ -124,7 +124,7 @@ AGENT_FLAGS = {
     "coach": ["--permission-mode", "acceptEdits",
               "--allowedTools", "Bash,Edit,Write,Read,Grep,Glob,WebSearch,WebFetch",
               "--disallowedTools", DEV_DENY,
-              # tooling + private-data + dash data + the memory store (coach-memory.md lives there now)
+              # tooling + private-data + dash data + the shared fact store
               "--add-dir", str(REPOS[1]), str(REPOS[2]), str(TRAINING_DATA), str(SHARED_MEM),
               str(TG_FILES)],  # variadic: keep last
     # steward: only the convo helper, to investigate routing history when answering meta questions
@@ -138,7 +138,7 @@ AGENT_FLAGS = {
               # statements/swedbank: read-only use, so valet can say "confirmed paid on ..." for a
               # Swedish invoice instead of nagging about one already paid (operator, 2026-11-30).
               "--add-dir", str(SHARED_MEM), str(TG_FILES),
-              str(HOME / "projects/private-data/statements/swedbank")],   # valet-memory.md lives in the memory store; variadic: keep last
+              str(HOME / "projects/private-data/statements/swedbank")],   # variadic: keep last
     # theming: theme-ontology expert. Answers data questions via the totolo MCP (scoped to ONLY this
     # agent with --mcp-config + --strict-mcp-config) and prepares branch-only edits to the theming repo.
     "theming": ["--permission-mode", "acceptEdits",
@@ -146,7 +146,7 @@ AGENT_FLAGS = {
                 "Bash,Edit,Write,Read,Grep,Glob,WebSearch,WebFetch,mcp__totolo",   # all totolo MCP tools
                 "--disallowedTools", THEMING_DENY,
                 "--mcp-config", str(AGENTS["theming"] / "mcp.json"), "--strict-mcp-config",
-                "--add-dir", str(THEMING_REPO), str(SHARED_MEM)],   # + theming-memory.md; variadic: keep last
+                "--add-dir", str(THEMING_REPO), str(SHARED_MEM)],   # variadic: keep last
     # bard: the kids' Yoto entertainer. Almost every request is one command (play/stop/volume/
     # shuffle/sleep), so it is configured for REFLEX, not deliberation: a fast model, and a persona
     # that answers in one line and only slows down when something is genuinely unusual (operator,
@@ -156,7 +156,7 @@ AGENT_FLAGS = {
              "--permission-mode", "acceptEdits",
              "--allowedTools", "Read,Grep,Glob,Edit,Write,%s,%s,%s" % (YOTO_TOOL, BOOKS_TOOL, CONVO_TOOL),
              "--add-dir", str(SHARED_MEM), str(HOME / "projects/private-data/audible"),
-             str(HOME / "projects/private-data/books")],   # bard-memory.md lives in the memory store; variadic: keep last
+             str(HOME / "projects/private-data/books")],   # variadic: keep last
     # triage: the logview MCP only (search logs, ack, file/update issues), no Bash and no edits. Its
     # one outward act is a Telegram message, and that is sent by the harness from its JSON verdict.
     "triage": ["--allowedTools", "Read,Grep,Glob,mcp__logview",
@@ -189,53 +189,17 @@ for _a in TELEGRAM_AGENTS:
         _i = _f.index("--allowedTools") + 1
         _f[_i] = _f[_i] + "," + REGEN_TOOL
 
-# On claude-dev (CLI 2.1.330) none of the agents' CLAUDE.md @imports loads natively. Headless mode
-# is not the cause; measured 2026-11-23 with `claude -p ... --tools ""`, a plain in-project
-# `@file.md ` does load. Two separate things keep ours dark:
-#   1. the target lives outside the project dir: every agent notebook (@<agent>-memory.md) is a
-#      symlink into ~/projects/moprox-memory (probably an external-includes approval that -p never
-#      gives; not proved, and claude-loop on 2.1.223 does load them);
-#   2. a `.` or `,` straight after the path: coach's `@training-context.md.` and `@part_c_gaps.md.`
-# The effect was that every notebook was write-only: coach could not give the max HR from its
-# training context, and valet never saw its own "closed, never surface again" notes, so it kept
-# nagging about things the operator had told it were done. So the harness expands the imports
-# itself, fresh on every run, and hands them over with --append-system-prompt-file. Each file is
-# capped: a notebook that grew past the cap keeps its head (the how-to-use-me section) and its
-# newest entries, and says where the full file is.
-# Both paths must not be live at once: do not make the native import work (delete those periods,
-# approve external includes, replace the symlinks) without removing this expander, or the same
-# content is sent twice on every run. moprox-memory/claude-p-ignores-claude-md-imports has it all.
-IMPORT_CAP = 40000          # chars per imported file
-IMPORT_HEAD = 8000
-
-
-def _imports(agent):
-    import re
-    root = AGENTS[agent]
-    try:
-        text = (root / "CLAUDE.md").read_text()
-    except OSError:
-        return ""
-    out = []
-    for name in dict.fromkeys(re.findall(r"(?<![\w`])@([A-Za-z0-9_.\-/]+\.md)\b", text)):
-        f = root / name
-        try:
-            body = f.read_text()
-        except OSError as exc:
-            print("run.py: %s imports %s, which cannot be read: %s" % (agent, name, exc), file=sys.stderr)
-            continue
-        if len(body) > IMPORT_CAP:
-            body = (body[:IMPORT_HEAD] + "\n\n[... %d chars omitted: the full file is %s; Read it for "
-                    "older entries ...]\n\n" % (len(body) - IMPORT_CAP, f.resolve())
-                    + body[-(IMPORT_CAP - IMPORT_HEAD):])
-        out.append("===== %s (imported by your CLAUDE.md; this is its current content) =====\n%s"
-                   % (name, body))
-    return "\n\n".join(out)
+# Each agent is its directory: its CLAUDE.md, the files that imports with @name.md, and its
+# notebook.md are real files in AGENTS[agent], and claude runs there, so Claude Code loads them
+# natively, fresh on every run. Until 2026-12-23 this harness pasted the imports in itself
+# (_imports), because the notebooks were symlinks into ~/projects/moprox-memory and imports outside
+# the project dir never load; do not bring that back, or the same content is sent twice.
+# services/agents/check_agent_dirs.py keeps every agent dir in the shape this relies on.
 
 
 def _appended(agent):
     """Everything run_agent appends to the system prompt for this agent, or ''."""
-    parts = [_imports(agent)]
+    parts = []
     if agent in TELEGRAM_AGENTS:
         parts.append(REGEN_NOTE)
     return "\n\n".join(x for x in parts if x)
@@ -319,6 +283,9 @@ def run_agent(agent, prompt, timeout=600, extra=None):
     BEFORE the agent's own flags, because those end in a variadic --add-dir."""
     _pre_run(agent)
     cwd = AGENTS[agent]
+    # Logs any break of the agent-is-its-directory rule at err; never blocks the run.
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "check_agent_dirs.py"),
+                    str(cwd)], timeout=30)
     env = {k: v for k, v in os.environ.items()
            if k not in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN")}
     env["PATH"] = "%s:%s" % (LOCAL_BIN, env.get("PATH", "/usr/bin:/bin"))   # claude shells out to node

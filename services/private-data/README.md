@@ -10,7 +10,7 @@ committed its own subtree, so everything else piled up as uncommitted work until
 | `polar-fetch.timer` → `polar/incoming/` | every 5 min | no |
 | `notif-ingest.timer` → `notifications/` (`ingest.py`) | every 15 min | yes, under the lock below |
 | `notif-ingest.timer` → `finance/amex-notifs.json` (`amex.py`) | every 15 min | no |
-| coach / valet agents → `agents/*/*-memory.md` | ad hoc | no |
+| agents → `agents/*/notebook.md` | ad hoc | no |
 | dev sessions → anywhere | ad hoc | only when asked |
 
 This timer sweeps hourly: if the tree is dirty it stages everything, commits as

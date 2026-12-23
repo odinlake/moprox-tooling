@@ -58,6 +58,8 @@ WorkingDirectory=/home/mikael
 # Re-assert workspace trust before launch (flock-serialised across the instances) so the headless
 # trust dialog never wedges a session — survives version-bump re-arming and clobbering by other sessions.
 ExecStartPre=/usr/bin/flock /home/mikael/.config/claude-dev/.trust.lock /usr/local/bin/moprox-ensure-folder-trust
+# Agent-is-its-directory check (services/agents/check_agent_dirs.py): logs at err, never blocks.
+ExecStartPre=-/usr/bin/python3 /opt/moprox-tooling/services/agents/check_agent_dirs.py .
 # Refuse to launch on an expired refresh token (fails open on anything unparseable). Local and instant, so
 # it runs BEFORE the ≤60s egress probe — no point waiting on the network to start a session that can't log in.
 ExecStartPre=/usr/local/bin/moprox-creds-check --gate
