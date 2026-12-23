@@ -17,7 +17,15 @@ import json, os, sys, tempfile, time
 P = os.path.expanduser("~/.claude.json")
 # Project keys must match exactly: absolute, no trailing slash, symlinks resolved the way Claude
 # Code sees them (it uses the cwd it was launched in).
-KEYS = list(dict.fromkeys([os.path.expanduser("~"), os.getcwd()]))
+# Plus the cwd's git root: since CLI 2.1.354 the external-imports flags are read from the repo-root
+# key (coach's agents/coach dir lives inside private-data), not from the cwd key.
+import subprocess
+try:
+    _root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                           timeout=5).stdout.strip()
+except (OSError, subprocess.SubprocessError):
+    _root = ""
+KEYS = list(dict.fromkeys([k for k in (os.path.expanduser("~"), os.getcwd(), _root) if k]))
 
 d = None
 for _ in range(5):
@@ -30,12 +38,23 @@ for _ in range(5):
 if d is None:
     sys.exit(0)  # don't gate startup on a transient read; worst case claude prompts
 
+# Second wedge of the same shape (2026-12-23, CLI 2.1.354+): a CLAUDE.md @import whose target lies
+# outside the working dir (coach's coach-memory.md is a symlink into moprox-memory) now raises an
+# "Allow external CLAUDE.md imports?" dialog. Answer it "No" in advance: WarningShown=true with
+# Approved=false is what that choice stores, and "No" keeps behaviour unchanged, because those
+# imports never loaded natively anyway (run.py expands them; see claude-p-ignores-claude-md-imports).
+# Never set Approved=true here: that would silently start loading the imports a second time.
+WANT = {"hasTrustDialogAccepted": True, "hasClaudeMdExternalIncludesWarningShown": True}
+
 changed = []
 for key in KEYS:
     proj = d.setdefault("projects", {}).setdefault(key, {})
-    if proj.get("hasTrustDialogAccepted") is not True:
-        proj["hasTrustDialogAccepted"] = True
-        changed.append(key)
+    for flag, val in WANT.items():
+        if proj.get(flag) is not val:
+            proj[flag] = val
+            changed.append("%s %s" % (key, flag))
+    if proj.get("hasClaudeMdExternalIncludesApproved") is not True:
+        proj["hasClaudeMdExternalIncludesApproved"] = False
 
 if not changed:
     sys.exit(0)
@@ -44,5 +63,5 @@ fd, tmp = tempfile.mkstemp(dir=os.path.dirname(P), prefix=".claude.json.", suffi
 with os.fdopen(fd, "w") as f:
     json.dump(d, f, indent=2)
 os.replace(tmp, P)
-print("ensure-folder-trust: set hasTrustDialogAccepted=true for %s" % ", ".join(changed),
+print("ensure-folder-trust: set %s" % ", ".join(changed),
       file=sys.stderr)
