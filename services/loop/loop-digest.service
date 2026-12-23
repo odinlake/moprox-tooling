@@ -2,8 +2,14 @@
 # carries only accepted work in real time, and this is where everything else is reported.
 [Unit]
 Description=moprox loop daily digest
-After=network-online.target
+# networking.service is named explicitly because on claude-loop (ifupdown2) nothing orders
+# network-online.target after it: the target goes active before eth0 is up, and the timer's
+# Persistent=true catch-up run at boot then fails with "Network is unreachable" (2026-12-23).
+After=network-online.target networking.service
 Wants=network-online.target
+# At most 3 attempts. The interval must outlast 3 x (TimeoutStartSec + RestartSec).
+StartLimitIntervalSec=2h
+StartLimitBurst=3
 [Service]
 Type=oneshot
 User=mikael
@@ -13,4 +19,7 @@ EnvironmentFile=-/etc/environment
 EnvironmentFile=-/home/mikael/.config/claude-dev/telegram-firehose.env
 Environment=PATH=/home/mikael/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TimeoutStartSec=900
+# digest.py exits 1 when the post failed and leaves its cursor alone, so a retry covers the same window.
+Restart=on-failure
+RestartSec=60
 ExecStart=/usr/bin/python3 /home/mikael/projects/moprox-tooling/services/loop/digest.py
