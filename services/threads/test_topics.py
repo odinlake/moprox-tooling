@@ -119,6 +119,20 @@ def test_build_failure_writes_no_done_row(tmp_path, monkeypatch):
     assert not t.STORE.exists()                                   # so tomorrow's run retries the day
 
 
+def test_build_skips_a_transcript_that_vanished_after_the_glob(tmp_path, monkeypatch, capsys):
+    proj = tmp_path / "projects" / "-home-mikael"; proj.mkdir(parents=True)
+    (proj / "a-gone.jsonl").symlink_to(tmp_path / "deleted")      # listed by glob, missing at open
+    (proj / "sess1.jsonl").write_text(turn("user", "q", "2026-12-07T10:00:00Z") + "\n")
+    monkeypatch.setattr(t, "PROJECTS", tmp_path / "projects")
+    monkeypatch.setattr(t, "STORE", tmp_path / "topics.jsonl")
+    seen = []
+    monkeypatch.setattr(t, "summarise", lambda text: seen.append(text) or [("A topic", "kw")])
+    monkeypatch.setattr(t, "canary", lambda: None)
+    assert t.build(today="2026-12-08") == 0
+    assert seen == ["OPERATOR: q"]
+    assert "a-gone.jsonl disappeared" in capsys.readouterr().out
+
+
 def test_a_fork_is_not_summarised_again_and_the_fuller_copy_wins(tmp_path, monkeypatch):
     """The weekly recycle forks a thread into a new session id that repeats every earlier turn."""
     proj = tmp_path / "projects" / "-home-mikael"; proj.mkdir(parents=True)

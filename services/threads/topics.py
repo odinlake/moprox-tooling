@@ -177,7 +177,11 @@ def build(dry=False, today=None):
     for proj, scope in SCOPES.items():
         for f in sorted(glob.glob(str(PROJECTS / proj / "*.jsonl"))):
             p = Path(f)
-            for day, (first_ts, text) in days_of(p).items():
+            try:
+                days = days_of(p)
+            except FileNotFoundError:        # Claude Code's own cleanup (cleanupPeriodDays) got there first
+                print("topics: %s disappeared before it was read, skipped" % p); continue
+            for day, (first_ts, text) in days.items():
                 key = "%s|%s|%s" % (scope, day, first_ts)
                 if day < today and key not in done and len(text) > len(best.get(key, ("", "", "", ""))[3]):
                     best[key] = (day, scope, p.stem, text)
