@@ -15,7 +15,10 @@ WHY A CHECK
     imports?" dialog nobody can answer (coach, 2026-12-23);
   - a `.` or `,` straight after the path (`@training-context.md.`) was not loaded by CLIs before
     2.1.339, and nothing promises it will keep loading;
-  - a file that keeps growing is loaded whole into every run of that agent, uncapped.
+  - a file that keeps growing is loaded whole into every run of that agent, uncapped;
+  - a notebook written under an old name (coach-memory.md, cook-notebook.md) is never loaded.
+Claude Code's own auto-memory is off for every agent (private-data/.claude/settings.local.json,
+autoMemoryEnabled false): notebook.md is an agent's one memory.
   So run.py checks the agent's directory before every run, and the session units check theirs
   before every start. Problems are logged at err (search_logs priority=3) and never block a start:
   an agent with one dark import is still better than no agent.
@@ -46,6 +49,12 @@ def check(agent_dir):
     problems = []
     if claude_md.is_symlink():
         problems.append("CLAUDE.md is a symlink")
+    for f in sorted(agent_dir.iterdir()):
+        if f.is_symlink():
+            problems.append("%s is a symlink; an agent's files are real files in its directory" % f.name)
+        elif (f.name.endswith("-memory.md") or "notebook" in f.name) and \
+                f.name not in ("notebook.md", "notebook-archive.md"):
+            problems.append("%s looks like a stray notebook; the notebook is notebook.md" % f.name)
     text = claude_md.read_text(errors="replace")
     for name, punct in dict.fromkeys(IMPORT.findall(text)):
         if punct:

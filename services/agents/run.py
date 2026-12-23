@@ -117,7 +117,7 @@ AGENT_FLAGS = {
     "dev": ["--permission-mode", "acceptEdits",
             "--allowedTools", "Bash,Edit,Write,Read,Grep,Glob",
             "--disallowedTools", DEV_DENY,
-            # shares THIS session's memory (also symlinked into the dev project dir so it auto-loads);
+            # + the shared fact store (moprox-memory), read and written per services/memory/PROTOCOL.md;
             "--add-dir", str(REPOS[0]), str(REPOS[1]), str(REPOS[2]), str(BOOK), str(SHARED_MEM)],  # BOOK covers TG_FILES; variadic: keep last
     # coach: a real analyst — Python (matplotlib + the analysis engine), can build & SEND charts to
     # Telegram, do web research (WebSearch/WebFetch), edit its own memory. Catastrophic commands denied.

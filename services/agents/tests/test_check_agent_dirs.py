@@ -41,6 +41,11 @@ class Check(unittest.TestCase):
         self.assertIn("big.md is %d chars" % (c.MAX_CHARS + 1), got)
         self.assertIn("gone.md does not exist", got)
 
+    def test_stray_notebook_is_flagged(self):
+        self.write("@notebook.md\n", {"notebook.md": "x", "cook-notebook.md": "old", "notebook-archive.md": "a"})
+        self.assertEqual(c.check(self.agent),
+                         ["cook-notebook.md looks like a stray notebook; the notebook is notebook.md"])
+
     def test_dir_without_claude_md_is_skipped(self):
         self.assertEqual(c.check(self.root), [])
 
