@@ -15,6 +15,9 @@ WHY A CHECK
     imports?" dialog nobody can answer (coach, 2026-12-23);
   - a `.` or `,` straight after the path (`@training-context.md.`) was not loaded by CLIs before
     2.1.339, and nothing promises it will keep loading;
+  - an import inside an imported file is loaded the same way and breaks the same way: Claude Code
+    follows a chain five hops deep, so a dark import one file in is as invisible as one in
+    CLAUDE.md (agents/dev/notebook.md carried `@dev-memory.md`, absent, reported by nothing);
   - a file that keeps growing is loaded whole into every run of that agent, uncapped;
   - a notebook written under an old name (coach-memory.md, cook-notebook.md) is never loaded.
 Claude Code's own auto-memory is off for every agent (private-data/.claude/settings.local.json,
@@ -37,6 +40,7 @@ AGENTS_ROOT = Path.home() / "projects/private-data/agents"
 # agent following one could recreate a notebook there that nothing loads.
 OLD_NOTEBOOKS = Path.home() / "projects/moprox-memory/agents"
 MAX_CHARS = 40000   # per imported file: it is loaded whole into every run of the agent
+MAX_HOPS = 5        # Claude Code follows an import chain five files deep; so does this check.
 # Same shape Claude Code treats as an import: `@` not glued to a word (an email) or a backtick.
 IMPORT = re.compile(r"(?<![\w`])@([A-Za-z0-9_\-/~.]+?\.md)([.,]?)(?![\w/])")
 
@@ -55,26 +59,37 @@ def check(agent_dir):
         elif (f.name.endswith("-memory.md") or "notebook" in f.name) and \
                 f.name not in ("notebook.md", "notebook-archive.md"):
             problems.append("%s looks like a stray notebook; the notebook is notebook.md" % f.name)
-    text = claude_md.read_text(errors="replace")
-    for name, punct in dict.fromkeys(IMPORT.findall(text)):
-        if punct:
-            problems.append("@%s is followed by %r, which older CLIs did not load; end an import "
-                            "with a space or a line break" % (name, punct))
-        target = (agent_dir / name).expanduser()
-        if target.is_symlink():
-            problems.append("@%s is a symlink (to %s); imports must be real files in the agent "
-                            "directory" % (name, target.resolve()))
-            continue
-        if not target.resolve().is_relative_to(agent_dir.resolve()):
-            problems.append("@%s is outside the agent directory, so it is not loaded" % name)
-            continue
-        if not target.is_file():
-            problems.append("@%s does not exist" % name)
-            continue
-        n = len(target.read_text(errors="replace"))
-        if n > MAX_CHARS:
-            problems.append("@%s is %d chars, over the %d loaded into every run; move settled "
-                            "material to an archive file it does not import" % (name, n, MAX_CHARS))
+    # Breadth-first over the import graph, not just CLAUDE.md: an imported file's own imports are
+    # loaded too. A file's imports resolve against ITS OWN directory, as Claude Code resolves them;
+    # `seen` keeps a cycle finite and stops one file being reported twice.
+    queue = [(claude_md, claude_md.read_text(errors="replace"), 0)]
+    seen = {claude_md.resolve()}
+    while queue:
+        src, text, hop = queue.pop(0)
+        via = "" if hop == 0 else " (in %s)" % src.name
+        for name, punct in dict.fromkeys(IMPORT.findall(text)):
+            if punct:
+                problems.append("@%s is followed by %r, which older CLIs did not load; end an import "
+                                "with a space or a line break%s" % (name, punct, via))
+            target = (src.parent / name).expanduser()
+            if target.is_symlink():
+                problems.append("@%s is a symlink (to %s); imports must be real files in the agent "
+                                "directory%s" % (name, target.resolve(), via))
+                continue
+            if not target.resolve().is_relative_to(agent_dir.resolve()):
+                problems.append("@%s is outside the agent directory, so it is not loaded%s" % (name, via))
+                continue
+            if not target.is_file():
+                problems.append("@%s does not exist%s" % (name, via))
+                continue
+            body = target.read_text(errors="replace")
+            if len(body) > MAX_CHARS:
+                problems.append("@%s is %d chars, over the %d loaded into every run; move settled "
+                                "material to an archive file it does not import%s"
+                                % (name, len(body), MAX_CHARS, via))
+            if hop + 1 < MAX_HOPS and target.resolve() not in seen:
+                seen.add(target.resolve())
+                queue.append((target, body, hop + 1))
     return problems
 
 

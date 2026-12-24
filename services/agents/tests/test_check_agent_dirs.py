@@ -46,6 +46,19 @@ class Check(unittest.TestCase):
         self.assertEqual(c.check(self.agent),
                          ["cook-notebook.md looks like a stray notebook; the notebook is notebook.md"])
 
+    def test_an_import_inside_an_imported_file_is_checked(self):
+        """Claude Code loads an imported file's own imports; agents/dev/notebook.md carried an
+        absent @dev-memory.md and this check said the directory was clean."""
+        (self.root / "shared.md").write_text("x")
+        self.write("@notebook.md\n", {"notebook.md": "See @gone.md and @../shared.md\n"})
+        got = " | ".join(c.check(self.agent))
+        self.assertIn("@gone.md does not exist (in notebook.md)", got)
+        self.assertIn("@../shared.md is outside the agent directory", got)
+
+    def test_an_import_cycle_terminates(self):
+        self.write("@a.md\n", {"a.md": "Back to @CLAUDE.md and @a.md itself.\n"})
+        self.assertEqual(c.check(self.agent), [])
+
     def test_dir_without_claude_md_is_skipped(self):
         self.assertEqual(c.check(self.root), [])
 
