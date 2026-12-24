@@ -8,6 +8,7 @@ Dedupe key: (app, post_time). Commits to private-data when new lines land.
 """
 import fcntl, json, re, subprocess, sys, time
 import urllib.request
+from datetime import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -108,29 +109,58 @@ def seen_keys():
     return keys
 
 
+def is_estate(e):
+    """True for a "moprox.*" line: estate data riding the same HA -> Syncthing path (packages in
+    private-config-ha: steps and blood-pressure samples, diagnostic probes), not a notification.
+    Their own readers (services/health/steps.py, bp.py) take them from SRC."""
+    return str(e.get("app") or "").startswith("moprox.")
+
+
 def src_state():
-    """What the mirror looked like to THIS run. The only record the estate keeps of it.
+    """What the mirror looked like to THIS run, as five fields: the whole file, then the
+    notification slice of it.
 
-    `added` counts (app, post_time) keys absent from DEST, not lines or bytes in SRC, so it reads
+        src_lines src_bytes src_age_s   every line, the file size, seconds since the file's mtime
+        notif_lines                     lines that are notifications (not is_estate())
+        notif_age_s                     seconds since the newest notification's own `ts`
+
+    `added` counts (app, post_time) keys absent from DEST, so on its own it reads
     `added=0 dropped=0 committed=0` identically for an unchanged mirror, one truncated to zero
-    lines and one duplicated-and-reordered -- and the absent branch below used to exit 0 printing
-    nothing at all. Measured at private-data b58d8758 during a 35 h silence:
-    moprox-memory/notif-mirror-unobserved-added-zero. ~/ha-notif is the capture chain's only
-    observable midpoint on this box and nothing else looks at it: 0 of the 12 freshness lanes
-    target it and this file is its only reader in all of moprox-tooling.
+    lines and one duplicated-and-reordered: moprox-memory/notif-mirror-unobserved-added-zero.
 
-    Read BEFORE the ingest loop, so the fields describe what the program was handed.
+    SRC is shared. services/health/steps.py and bp.py read it too, and steps-ingest.path and
+    bp-ingest.path watch it. Since 2026-12-19 the phone's health samples keep its mtime fresh, so
+    `src_age_s` says whether the MIRROR moves and only `notif_age_s` says whether notifications
+    arrive: on 2026-12-24 they read 1.7 h and 37 days (i-20261224-071215). The src_ fields kept
+    their names and meaning, so older journal lines still compare.
 
-    These three fields separate mirror states, NOT broken links: a quiet tablet and a stalled
-    Syncthing both leave `src_age_s` large. link_state()'s three fields, printed after these, are
-    what tells those two apart.
+    Read BEFORE the ingest loop, so the fields describe what the program was handed. A large
+    `notif_age_s` does not say which link broke; link_state() narrows that down.
     """
     try:
         st = SRC.stat()
     except OSError:
-        return "src_lines=- src_bytes=- src_age_s=-"
-    n = sum(1 for line in SRC.read_text().splitlines() if line.strip())
-    return f"src_lines={n} src_bytes={st.st_size} src_age_s={int(time.time() - st.st_mtime)}"
+        return "src_lines=- src_bytes=- src_age_s=- notif_lines=- notif_age_s=-"
+    now = time.time()
+    n = notifs = 0
+    newest = None
+    for line in SRC.read_text().splitlines():
+        if not line.strip():
+            continue
+        n += 1
+        e = json.loads(line)    # a bad line raises here exactly as it would in main()'s loop
+        if is_estate(e):
+            continue
+        notifs += 1
+        try:
+            t = datetime.fromisoformat(e["ts"]).timestamp()
+        except (KeyError, TypeError, ValueError) as exc:
+            errlog.skip("ingest.py: ts of a notification line, for notif_age_s", exc)
+            continue
+        newest = t if newest is None else max(newest, t)
+    age = "-" if newest is None else int(now - newest)
+    return (f"src_lines={n} src_bytes={st.st_size} src_age_s={int(now - st.st_mtime)} "
+            f"notif_lines={notifs} notif_age_s={age}")
 
 
 def _st_get(base, key, path):
@@ -149,17 +179,19 @@ def link_state():
 
         st_conn    1|0  the HA device (the folder's device that is not this box) is connected
         st_need    needBytes: bytes HA has announced that this box has not pulled
-        st_global  globalBytes: size of the newest announced version of the folder
+        st_global  globalBytes: size of the newest announced version of the whole FOLDER
 
-    How to read them beside src_state()'s fields when `src_age_s` is large:
+    How to read them beside src_state()'s fields when `notif_age_s` is large:
 
-    - st_conn=1, st_need=0 and st_global == src_bytes: HA's own copy ends where the mirror does, so
-      the break is ABOVE Syncthing -- the tablet or the HA automation. Those two still cannot be
-      told apart from here.
+    - st_conn=1 and st_need=0: this box holds everything HA has announced, so the break is ABOVE
+      Syncthing -- the tablet or the HA automation. Those two still cannot be told apart from here.
     - st_need>0: HA has bytes this box has not pulled. The fault is the pull on claude-dev.
     - st_conn=0: the link is down, and nothing can be said about what HA holds.
 
-    One caveat: st_global is what HA's Syncthing last ANNOUNCED, so an HA-side scanner that has
+    Do NOT compare st_global with src_bytes: the folder also holds the health backfill files, so
+    the two differ on a healthy link. st_need=0 is the "nothing missing" test.
+
+    One caveat: st_need and st_global rest on what HA's Syncthing last ANNOUNCED, so an HA-side scanner that has
     stopped looks exactly like a quiet tablet.
 
     Never fails or holds up the ingest: any failure to read Syncthing (config unreadable, refused,
@@ -206,10 +238,7 @@ def main():
         if key in seen:
             continue
         seen.add(key)
-        # "moprox.*" lines are estate data riding the same HA -> Syncthing path (packages in
-        # private-config-ha: steps samples, diagnostic probes), not notifications. Their own readers
-        # (e.g. services/health/steps.py) take them from SRC; they never enter this archive.
-        if str(e.get("app") or "").startswith("moprox."):
+        if is_estate(e):    # never enters this archive
             continue
         body = f"{e.get('title') or ''} {e.get('text') or ''}"
         if e.get("app") in DENY_PKGS or OTP.search(body):
