@@ -203,6 +203,62 @@ else
   fi
 fi
 
+# THE OTHER HALF OF "never create, never delete" IS A REPORT, and it was missing. The block above
+# argues, correctly, that a unit deleted from the repo is not a deletion a five-minute timer may
+# act on -- and then says nothing at all, so the installed copy outlives its repo file with no
+# record anywhere that it did. Three retirements have taken this path already (23ca4e77
+# puddleducks-watch.{service,timer}, 60540c4c moprox-dev-cycle@{one,two,three}.timer, 72ab84f5
+# yoto-hafeed.service), and nothing in any journal says whether the host copies went with them:
+# burndown c359 spent a whole cycle trying to settle exactly that for puddleducks-watch from
+# journal silence alone, which cannot distinguish "files removed" from "timer stopped, files
+# intact". The evidence that would have settled it is this line.
+#
+# KEYED ON THE BASENAME, NOT ON THE DELETED PATH, because the basename is the whole of systemd's
+# index and the only thing $UNIT_DIR has a slot for -- the same flat namespace the dups refusal
+# above exists for. Diffing deleted PATHS is wrong in both rename directions and this is not
+# hypothetical in this repo: e64fa0ce is an R089 puddleducks-courtesy.timer ->
+# puddleducks-watch.timer, which git reports as neither a delete nor an add, so a path diff misses
+# a real orphan entirely; and a unit MOVED between directories, or one of two files sharing a
+# basename deleted, is a path delete whose name is still installed from a surviving repo file --
+# so a path diff would print "removed ... sudo rm" over a unit the same run installs. Comparing
+# the name sets answers both: a basename that left the repo's unit set is an orphan, a basename
+# still in it is not, however the files underneath it moved. The after side is $unit_files, the
+# very list the install loop iterates, so this report cannot contradict that loop by construction.
+#
+# AT err, LIKE THE OTHER DRIFT ABOVE. An orphan is this script's own definition of an unexpected
+# condition: production carries a unit this tree no longer has, so the deployer cannot say what is
+# running. This file already learned (the `git@github.com: Permission denied (publickey)` run of
+# 2026-08-13) that a cause left at priority 6 is below the level triage reads. It alarms once per
+# retirement, not per run: the next firing finds before == after and exits long before here.
+#
+# OUTSIDE the dups refusal, not inside it. That refusal is about which of two same-named files to
+# INSTALL, a question this script may not guess; which installed names no longer have a repo file
+# is not ambiguous, and a collision elsewhere in the tree must not swallow the report.
+#
+# Deliberately not fatal and deliberately not a deletion: the remedy needs the judgement the
+# refusal above reserves for a human, so print the exact commands and leave the unit alone.
+# Filtered by grep and NOT by the `-- '*.timer' ...` pathspec that `git ls-files` above takes:
+# ls-tree matches a pathspec as a leading path, not as a wildcard, so the glob form returns NOTHING
+# and exits 0 -- a silent empty set, which here reads as "no unit was ever retired". The `|| true`
+# is for grep's exit 1 on a commit with no unit files at all, which is an empty set and not an
+# error; the process substitution below would swallow that status anyway, so it guards the function
+# rather than this one call site.
+unit_names() {   # the basenames systemd would index, out of one commit's tree
+  git ls-tree -r --name-only "$1" \
+    | { grep -E '\.(service|timer|path|socket|target)$' || true; } | sed 's#.*/##' | sort -u
+}
+while IFS= read -r gone; do
+  [ -n "$gone" ] || continue
+  orph="$UNIT_DIR/$gone"
+  [ -f "$orph" ] || continue                              # never installed here: absent on purpose
+  echo "<3>$(date -Is) deploy $before -> $after removed $gone from the repo but orphan=$orph is" \
+       "still installed on this host -- systemd keeps running a definition this tree no longer" \
+       "carries, and nothing restarts, updates or removes it again. If the retirement was meant to" \
+       "reach this box: sudo systemctl disable --now $gone && sudo rm $orph &&" \
+       "sudo systemctl daemon-reload" >&2
+done <<< "$(comm -23 <(unit_names "$before") \
+                     <(printf '%s\n' "$unit_files" | sed 's#.*/##' | sort -u))"
+
 # A unit whose code changed keeps running the old module until it restarts (the stale-daemon trap
 # that once cost a false 'valet memory is blocked' report). Restart the long-lived importers only.
 #
