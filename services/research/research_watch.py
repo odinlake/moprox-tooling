@@ -196,6 +196,21 @@ def fetch(days):
         time.sleep(3)                                  # arXiv asks for 3 s between API calls
     if covered:
         GAP.unlink(missing_ok=True)                    # read back to `cut`: nothing is owed
+    else:
+        # Budget ran out with the last page still newer than `cut`, so the listings between it and
+        # `cut` were read by nobody and no later run reads them (the loop pages newest-first and
+        # `cut` moves 24 h forward every day). SAID, NOT RECORDED as a gap: GAP is the next run's
+        # floor, not a report, and `cut` above only ever moves OLDER (min()), so writing it here
+        # widens tomorrow's window -- which needs more pages than the budget that just ran out --
+        # and the window ratchets to the WEEK_DAYS clamp, where only a `covered` exit can clear it
+        # and a wider window makes one less likely. A refused page is transient and worth
+        # re-fetching; an exhausted budget is a setting that no longer fits the window.
+        errlog.err(f"research-watch fetch: read the whole fetch_max of {CONF['fetch_max']} listings "
+                   f"({start // page} page(s)) and the oldest was still newer than the {days}-day "
+                   f"cut {datetime.fromtimestamp(cut, timezone.utc):%Y-%m-%dT%H:%M:%SZ}, so the "
+                   "listings between them were never read and no later run reads them; this is not "
+                   "recorded as a gap because re-fetching cannot fix a budget: raise fetch_max in "
+                   "services/research/research.json or narrow --days")
     # Keep the store to five weeks: the weekly run reads one, feedback may refer back a few.
     keep = [r for r in have.values() if r.get("ts", 0) > time.time() - 35 * 86400]
     if len(keep) < len(have):
