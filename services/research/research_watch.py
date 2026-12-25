@@ -68,6 +68,7 @@ UA = {"User-Agent": "research-watch/1.0 (personal weekly digest)"}
 
 TOP_N, EXPLORE = 40, 15       # papers shown to scout: best by keyword, and random unmatched
 ADD_MAX, RM_MAX, MIN_TERMS = 8, 4, 20
+WEEK_DAYS = 8                 # the weekly run reads this many days; a fetch gap older is never read
 TEXT_MAX = 150_000            # characters of a paper's text kept for scout to read
 TG_MAX = 1500                 # characters of the Telegram post
 
@@ -141,13 +142,15 @@ def fetch(days):
     matter: the loop pages newest-first and stops on age, so they are not read at all, and `cut`
     moves 24 h forward every day -- a day later the same listings are older than the new cut and
     the loop counts them `old`. So a refusal records its own cut as a gap and the next run fetches
-    back to it, bounded by the 35-day store retention."""
+    back to it, but no further than WEEK_DAYS: no later weekly run can read an older listing, and
+    a deeper gap can outgrow fetch_max and then never be covered."""
     STORE.mkdir(parents=True, exist_ok=True)
     have = load_candidates()
     cut = time.time() - days * 86400
     if GAP.exists():
         try:
-            cut = max(min(cut, float(json.loads(GAP.read_text())["cut"])), time.time() - 35 * 86400)
+            gap = float(json.loads(GAP.read_text())["cut"])
+            cut = min(cut, max(gap, time.time() - WEEK_DAYS * 86400))
         except Exception as exc:
             # Reported, not raised: an unreadable marker is no reason to skip the day's listings.
             errlog.err(f"research-watch fetch: {GAP} is unreadable, so the pages a previous run "
@@ -381,11 +384,11 @@ def weekly(dry):
         print(f"research-watch: {week} already has its proposal; nothing to do")
         return 0
     d, terms = load_keywords()
-    cut = time.time() - 8 * 86400
+    cut = time.time() - WEEK_DAYS * 86400
     seen_ids = {r.get("paper_id") for r in _tail(PROPOSED, 500)}
     papers = [p for p in load_candidates().values() if p.get("ts", 0) >= cut and p["id"] not in seen_ids]
     if len(papers) < 20:
-        errlog.die(f"research-watch: only {len(papers)} papers fetched in the last 8 days, so the "
+        errlog.die(f"research-watch: only {len(papers)} papers fetched in the last {WEEK_DAYS} days, so the "
                    f"fetch is broken; no proposal this week")
     shown, counts = shortlist(papers, terms, week)
     try:

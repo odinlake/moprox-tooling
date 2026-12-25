@@ -130,6 +130,18 @@ try:
     rw.fetch(1)                           # 1 day: without the gap, 2612.19032 is 1.5 d too old
     assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031", "2612.19032"]
     assert not rw.GAP.exists(), "the gap was re-covered and should have been cleared"
+    # A gap older than the weekly run's window is owed only back to that window: nothing reads further.
+    ago = lambda d: datetime.fromtimestamp(rw.time.time() - d * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for days, want in ((3, 1), (30, 5)):  # an explicit --days beyond the window is not shortened by a gap
+        rw.GAP.write_text(json.dumps({"cut": rw.time.time() - 30 * 86400, "start": 200}))
+        stored, calls = rw.CAND.read_text(), []
+        stale = feed.replace("2612.19031v2", "2612.19033v2").replace("2026-12-11T18:59:07Z", ago(rw.WEEK_DAYS + 1))
+        rw._get = lambda url, **kw: calls.append(url) or stale
+        rw.fetch(days)
+        assert len(calls) == want, (days, len(calls))
+        if days == 3:
+            assert rw.CAND.read_text() == stored, "stored a listing no weekly run can read"
+            assert not rw.GAP.exists(), "the gap was covered back to the window and should be cleared"
 finally:
     rw._get, rw.time.sleep = _real_get, _real_sleep
 print("test_research_watch: ok")
