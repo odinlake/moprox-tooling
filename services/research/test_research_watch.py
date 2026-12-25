@@ -109,6 +109,7 @@ def _pages(url, **kw):
     if "start=0&" in url: return page1
     raise _h429
 rw.STORE, rw.CAND = tmp / "store", tmp / "store" / "candidates.jsonl"
+rw.GAP = tmp / "store" / "fetch-gap.json"      # not the live store: fetch() writes this on a refusal
 rw.CONF = {"categories": ["cs.AI"], "fetch_max": 1000}
 _real_get, rw._get, rw.time.sleep = rw._get, _pages, lambda s: None
 try:
@@ -117,6 +118,18 @@ try:
     except urllib.error.HTTPError as e:
         assert e.code == 429
     assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031"]
+    # ... and records the pages BEHIND it, which the next run's own cut (24 h newer) would call old:
+    # that run fetches back to THIS run's cut instead, and clears the marker once it has.
+    gap = json.loads(rw.GAP.read_text())
+    assert gap["start"] == 200 and rw.time.time() - gap["cut"] > 2.9 * 86400, gap
+    behind = feed.replace("2612.19031v2", "2612.19032v2").replace(
+        "2026-12-11T18:59:07Z", datetime.fromtimestamp(rw.time.time() - 2.5 * 86400, timezone.utc)
+        .strftime("%Y-%m-%dT%H:%M:%SZ"))
+    empty = '<feed xmlns="http://www.w3.org/2005/Atom"/>'
+    rw._get = lambda url, **kw: page1 if "start=0&" in url else (behind if "start=200&" in url else empty)
+    rw.fetch(1)                           # 1 day: without the gap, 2612.19032 is 1.5 d too old
+    assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031", "2612.19032"]
+    assert not rw.GAP.exists(), "the gap was re-covered and should have been cleared"
 finally:
     rw._get, rw.time.sleep = _real_get, _real_sleep
 print("test_research_watch: ok")

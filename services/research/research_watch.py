@@ -51,6 +51,7 @@ HERE = Path(__file__).resolve().parent
 CONF = json.loads((HERE / "research.json").read_text())
 STORE = HOME / ".local/share/moprox/research"          # fetched listings and paper texts: not git
 CAND = STORE / "candidates.jsonl"
+GAP = STORE / "fetch-gap.json"                         # a refused page's uncovered floor: see fetch()
 PAPERS = STORE / "papers"
 DATA = HOME / "projects/private-data/research"         # what people and agents read and edit
 PROFILE = DATA / "profile.md"
@@ -136,13 +137,23 @@ def fetch(days):
     """Append listings newer than `days` that are not stored yet. Returns how many were new.
 
     Each page is stored as it arrives, so a refusal on a late page loses none of the earlier ones
-    (12-25: 337 listings lost at start=800). A later run still reaches the pages this one missed:
-    the loop stops on age, never on a known id."""
+    (12-25: 337 listings lost at start=800). The pages BEHIND the refused one are a different
+    matter: the loop pages newest-first and stops on age, so they are not read at all, and `cut`
+    moves 24 h forward every day -- a day later the same listings are older than the new cut and
+    the loop counts them `old`. So a refusal records its own cut as a gap and the next run fetches
+    back to it, bounded by the 35-day store retention."""
     STORE.mkdir(parents=True, exist_ok=True)
     have = load_candidates()
     cut = time.time() - days * 86400
+    if GAP.exists():
+        try:
+            cut = max(min(cut, float(json.loads(GAP.read_text())["cut"])), time.time() - 35 * 86400)
+        except Exception as exc:
+            # Reported, not raised: an unreadable marker is no reason to skip the day's listings.
+            errlog.err(f"research-watch fetch: {GAP} is unreadable, so the pages a previous run "
+                       "was refused are NOT re-covered; fetching the plain --days window", exc)
     q = " OR ".join(f"cat:{c}" for c in CONF["categories"])
-    new, start, page = [], 0, 200
+    new, start, page, covered = [], 0, 200, False
     while start < CONF["fetch_max"]:
         url = ARXIV + "?" + urllib.parse.urlencode({
             "search_query": q, "sortBy": "submittedDate", "sortOrder": "descending",
@@ -155,11 +166,15 @@ def fetch(days):
             # at PRIORITY=6 and the sole err-level record is systemd's cause-free "Failed to start
             # research-fetch.service" (claude-dev, 2026-12-17 and 2026-12-18T04:50:01Z, HTTP 429).
             # paper_text() handles its own refusals, which is why this belongs here and not in _get.
+            GAP.write_text(json.dumps({"cut": cut, "start": start}))
             errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; "
-                       f"the {len(new)} new listing(s) from earlier pages are stored, older ones "
-                       "are left to the next run", exc)
+                       f"the {len(new)} new listing(s) from earlier pages are stored, and the "
+                       f"listings behind start={start} are recorded in {GAP.name} as a gap back to "
+                       f"{datetime.fromtimestamp(cut, timezone.utc):%Y-%m-%dT%H:%M:%SZ}, which the "
+                       "next run fetches back to instead of its own --days cut", exc)
             raise
         if not rows:
+            covered = True
             break
         old, fresh = 0, []
         for r in rows:
@@ -172,9 +187,12 @@ def fetch(days):
             fh.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in fresh)
         new += fresh
         if old == len(rows):
+            covered = True
             break
         start += page
         time.sleep(3)                                  # arXiv asks for 3 s between API calls
+    if covered:
+        GAP.unlink(missing_ok=True)                    # read back to `cut`: nothing is owed
     # Keep the store to five weeks: the weekly run reads one, feedback may refer back a few.
     keep = [r for r in have.values() if r.get("ts", 0) > time.time() - 35 * 86400]
     if len(keep) < len(have):
