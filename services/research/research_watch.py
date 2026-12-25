@@ -72,31 +72,33 @@ TG_MAX = 1500                 # characters of the Telegram post
 
 
 # --- fetch ------------------------------------------------------------------------------------
-RETRY_WAITS = (10, 30, 90)     # seconds before attempts 2, 3, 4; then the last error is raised
+RETRY_WAITS = (10, 30, 90, 300)   # seconds before attempts 2 to 5; then the last error is raised
+PAPER_WAITS = (10, 30, 90)        # one paper's text: the weekly run should not wait 300 s for it
 RETRY_CODES = {429, 500, 502, 503, 504}
 RETRY_AFTER_MAX = 300
 
 
-def _get(url, timeout=60):
+def _get(url, timeout=60, waits=RETRY_WAITS):
     """GET a page, retrying what arXiv refuses transiently: 429/5xx, connection errors, timeouts.
 
     12-17 and 12-18 the daily fetch died on its FIRST request (a 60 s read timeout, then a 429),
-    so one refusal must not kill the run. Retry-After is honoured when arXiv sends it."""
-    for attempt in range(len(RETRY_WAITS) + 1):
+    so one refusal must not kill the run. Retry-After can lengthen a wait but never shorten it:
+    arXiv sends 0 with a 503, and on 12-24 the instant retry was refused at once."""
+    for attempt in range(len(waits) + 1):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
-            if exc.code not in RETRY_CODES or attempt == len(RETRY_WAITS):
+            if exc.code not in RETRY_CODES or attempt == len(waits):
                 raise
-            wait, ra = RETRY_WAITS[attempt], (exc.headers or {}).get("Retry-After", "")
+            wait, ra = waits[attempt], (exc.headers or {}).get("Retry-After", "")
             if ra.strip().isdigit():
-                wait = min(int(ra.strip()), RETRY_AFTER_MAX)
+                wait = min(max(int(ra.strip()), wait), RETRY_AFTER_MAX)
             last = exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:  # socket.timeout is TimeoutError
-            if attempt == len(RETRY_WAITS):
+            if attempt == len(waits):
                 raise
-            wait, last = RETRY_WAITS[attempt], exc
+            wait, last = waits[attempt], exc
         errlog.warn(f"research-watch: GET {url[:120]} failed (attempt {attempt + 1}), retrying in {wait} s", last)
         time.sleep(wait)
 
@@ -131,7 +133,11 @@ def load_candidates():
 
 
 def fetch(days):
-    """Append listings newer than `days` that are not stored yet. Returns how many were new."""
+    """Append listings newer than `days` that are not stored yet. Returns how many were new.
+
+    Each page is stored as it arrives, so a refusal on a late page loses none of the earlier ones
+    (12-25: 337 listings lost at start=800). A later run still reaches the pages this one missed:
+    the loop stops on age, never on a known id."""
     STORE.mkdir(parents=True, exist_ok=True)
     have = load_candidates()
     cut = time.time() - days * 86400
@@ -150,24 +156,25 @@ def fetch(days):
             # research-fetch.service" (claude-dev, 2026-12-17 and 2026-12-18T04:50:01Z, HTTP 429).
             # paper_text() handles its own refusals, which is why this belongs here and not in _get.
             errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; "
-                       f"{len(new)} listing(s) collected in this run are discarded", exc)
+                       f"the {len(new)} new listing(s) from earlier pages are stored, older ones "
+                       "are left to the next run", exc)
             raise
         if not rows:
             break
-        old = 0
+        old, fresh = 0, []
         for r in rows:
             ts = datetime.fromisoformat(r["published"].replace("Z", "+00:00")).timestamp()
             if ts < cut:
                 old += 1
             elif r["id"] not in have:
-                r["ts"] = int(ts); have[r["id"]] = r; new.append(r)
+                r["ts"] = int(ts); have[r["id"]] = r; fresh.append(r)
+        with open(CAND, "a") as fh:
+            fh.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in fresh)
+        new += fresh
         if old == len(rows):
             break
         start += page
         time.sleep(3)                                  # arXiv asks for 3 s between API calls
-    with open(CAND, "a") as fh:
-        for r in new:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
     # Keep the store to five weeks: the weekly run reads one, feedback may refer back a few.
     keep = [r for r in have.values() if r.get("ts", 0) > time.time() - 35 * 86400]
     if len(keep) < len(have):
@@ -328,7 +335,7 @@ def paper_text(pid):
     PAPERS.mkdir(parents=True, exist_ok=True)
     out = PAPERS / f"{pid}.txt"
     try:
-        page = _get(f"https://arxiv.org/html/{pid}", timeout=90)
+        page = _get(f"https://arxiv.org/html/{pid}", timeout=90, waits=PAPER_WAITS)
         page = re.sub(r"(?is)<(script|style|nav|header|footer|annotation)\b.*?</\1>", " ", page)
         text = html.unescape(re.sub(r"(?s)<[^>]+>", " ", page))
         text = re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\n\s*\n+", "\n\n", text)).strip()

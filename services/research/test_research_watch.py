@@ -53,7 +53,7 @@ assert rw.parse_feed(feed) == [{"id": "2612.19031", "title": "A title wrapped", 
                                 "cats": ["cs.MA", "cs.AI"], "published": "2026-12-11T18:59:07Z"}]
 assert rw.clean("a — b – c") == "a: b - c"
 assert rw.parse_json('ok\n{"top": ["1"]}') == {"top": ["1"]}
-# _get retries transient refusals (429/5xx/timeouts), honours Retry-After, and gives up in the end
+# _get retries transient refusals (429/5xx/timeouts), never waits less than the backoff, and gives up in the end
 import io, urllib.error
 class _Resp(io.BytesIO):
     def __enter__(self): return self
@@ -74,13 +74,24 @@ rw.time.sleep = slept.append
 try:
     rw.urllib.request.urlopen, calls = _stub([_h429, TimeoutError("read timed out"), _h503, "<feed/>"])
     assert rw._get("http://x") == "<feed/>" and len(calls) == 4
-    assert slept == [7, 30, 90], slept                       # Retry-After, then the backoff
+    assert slept == [10, 30, 90], slept                      # Retry-After 7 does not shorten the 10
+    for ra, want in (("0", 10), ("45", 45), ("9999", rw.RETRY_AFTER_MAX)):
+        slept.clear()
+        rw.urllib.request.urlopen, _ = _stub(
+            [urllib.error.HTTPError("u", 503, "busy", {"Retry-After": ra}, None), "<feed/>"])
+        assert rw._get("http://x") == "<feed/>" and slept == [want], (ra, slept)
     slept.clear()
     rw.urllib.request.urlopen, calls = _stub([_h503] * 5)
     try:
         rw._get("http://x"); raise AssertionError("did not give up")
     except urllib.error.HTTPError as e:
-        assert e.code == 503 and len(calls) == 4 and slept == [10, 30, 90], (calls, slept)
+        assert e.code == 503 and len(calls) == 5 and slept == [10, 30, 90, 300], (calls, slept)
+    slept.clear()
+    rw.urllib.request.urlopen, calls = _stub([_h503] * 5)
+    try:
+        rw._get("http://x", waits=rw.PAPER_WAITS); raise AssertionError("did not give up")
+    except urllib.error.HTTPError:
+        assert len(calls) == 4 and slept == [10, 30, 90], (calls, slept)
     slept.clear()
     rw.urllib.request.urlopen, calls = _stub([_h404])
     try:
@@ -89,4 +100,23 @@ try:
         assert e.code == 404 and len(calls) == 1 and slept == []
 finally:
     rw.urllib.request.urlopen, rw.time.sleep = _real_open, _real_sleep
+
+# fetch stores each page as it arrives: a refusal on page 2 still raises, and page 1 is kept
+from datetime import datetime, timezone
+now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+page1 = feed.replace("2026-12-11T18:59:07Z", now)
+def _pages(url, **kw):
+    if "start=0&" in url: return page1
+    raise _h429
+rw.STORE, rw.CAND = tmp / "store", tmp / "store" / "candidates.jsonl"
+rw.CONF = {"categories": ["cs.AI"], "fetch_max": 1000}
+_real_get, rw._get, rw.time.sleep = rw._get, _pages, lambda s: None
+try:
+    try:
+        rw.fetch(3); raise AssertionError("a refused page did not raise")
+    except urllib.error.HTTPError as e:
+        assert e.code == 429
+    assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031"]
+finally:
+    rw._get, rw.time.sleep = _real_get, _real_sleep
 print("test_research_watch: ok")
