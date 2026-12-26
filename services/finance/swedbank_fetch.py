@@ -41,6 +41,7 @@ DERIVED = PRIV / "finance/swedbank.json"
 OVERLAP_DAYS = int(os.environ.get("SWEDBANK_OVERLAP_DAYS", "5"))
 TIMEOUT = 45
 REAUTH = "/opt/moprox-tooling/services/finance/swedbank_reauth.py start"
+ISSUES_API = os.environ.get("ISSUES_API", "http://logview.lan:8016/api/issues")
 
 
 def env():
@@ -385,6 +386,45 @@ def derive(accounts, store, consent_expires):
     }
 
 
+def file_expiry_issue(valid, left):
+    """File one planner issue per consent (keyed on valid_until, so a renewal re-arms it).
+
+    Never raises: the notice must not cost the fetch. A failed attempt leaves no state, so the next
+    daily run tries again."""
+    try:
+        state = SEC / "enablebanking_expiry_issue.json"
+        if state.exists():
+            try:
+                if json.loads(state.read_text())["valid_until"] == valid:
+                    return
+            except (ValueError, KeyError, TypeError) as exc:   # a torn file must not mute the notice
+                errlog.err(f"swedbank: {state} is unreadable, filing the expiry issue again", exc)
+        day = valid[:10]
+        req = urllib.request.Request(ISSUES_API, json.dumps({
+            "title": f"Swedbank consent expires {day} ({left} days): the operator must renew it "
+                     f"with BankID before then",
+            "body": f"The Swedbank (Enable Banking) consent expires on {day}. Only the operator can "
+                    f"renew it: it takes BankID in a browser. He says \"renew Swedbank\" to MX DEV; "
+                    f"the runbook is at the top of moprox-tooling services/finance/swedbank_reauth.py "
+                    f"and in moprox-memory/swedbank-lane-consent-only.md.\n\n"
+                    f"If it lapses, the lane fails every day until it is renewed, and the bank only "
+                    f"serves 90 days back, so older transactions are then lost for good.\n\n"
+                    f"Planner: send this to the operator with reason external. Triage: the daily err "
+                    f"line \"swedbank: consent expires in N days\" from swedbank-fetch.service is "
+                    f"this same notice; do not file it again.",
+            "owner": "planner", "by": "swedbank-fetch",
+            "incident": "claude-dev/swedbank-fetch.service"}).encode(),
+            {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            issue = json.loads(r.read().decode())["issue"]["id"]
+        state.write_text(json.dumps({"valid_until": valid, "issue": issue,
+                                     "filed": datetime.now().astimezone().isoformat(timespec="seconds")})
+                         + "\n")
+        print(f"swedbank: filed {issue} for the planner: consent expires {day}")
+    except Exception as exc:
+        errlog.err("swedbank: could not file the expiry issue; the next run tries again", exc)
+
+
 def main():
     argv = sys.argv[1:]
     dry, full = "--dry" in argv, "--full" in argv
@@ -397,18 +437,13 @@ def main():
         errlog.err(f"swedbank: session {sess['session_id']} is {s.get('status')}, not AUTHORIZED — "
                    f"no transactions can be fetched. To renew with BankID: {REAUTH}")
         return 1
-    # THE 21-DAY LEAD IS FOR A READER THAT DOES NOT EXIST AT warn LEVEL. Re-authorising needs
-    # BankID in a browser -- the operator's hands on a phone, which this process cannot schedule --
-    # so the lead is the only part of this that is actionable, and it has to arrive before the
-    # lapse rather than with it. It was filed at warning, and warning from this unit is measurably
-    # unread: over 2026-09-30..10-29 this service emitted 150 rows on this same errlog path, all
-    # 150 at PRIORITY=4 and none at err, on all 30 days -- and the incident store over the
-    # trailing 120 d holds 97 incidents, acked and ignored included, with ZERO for
-    # swedbank-fetch.service, while 18 OTHER claude-dev units each have a
-    # monitoring/logscan-claude-dev-<unit> log-errors incident. The shape logscan could match these on is
-    # `err-priority`, and that one needs PRIORITY <= 3 (moprox-memory/logscan-below-err-claim-false).
-    # So: err, which is louder and never quieter, and the exit code is deliberately NOT touched --
-    # a consent with days left still fetches, and a run that fetched is not a failed run.
+    # THE 21-DAY LEAD. Re-authorising needs BankID in a browser -- the operator's hands on a phone,
+    # which this process cannot schedule -- so the notice has to arrive before the lapse, not with
+    # it. The err line alone has NO reader: logscan's `err-priority` needs 2 lines per unit in one
+    # hourly window and this is one line a day, so 20 of them went unread before the lapse of
+    # 2026-12-23. The reader is the issue filed by file_expiry_issue(), once per consent. The exit
+    # code is deliberately NOT touched: a consent with days left still fetches, and a run that
+    # fetched is not a failed run.
     valid = (s.get("access") or {}).get("valid_until", "")
     if valid:
         left = (datetime.fromisoformat(valid.replace("Z", "+00:00")).date() - date.today()).days
@@ -416,6 +451,8 @@ def main():
             errlog.err(f"swedbank: consent expires in {left} days ({valid[:10]}) — re-auth needs "
                        f"BankID in a browser, and the lane goes silent the moment it lapses. "
                        f"To renew: {REAUTH}")
+            if not dry:
+                file_expiry_issue(valid, left)
     else:
         # The other arm of the same silence: with no valid_until there is no countdown at all, so
         # the only record of the deadline is this file's docstring, which nothing reads either.
