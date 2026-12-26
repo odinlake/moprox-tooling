@@ -97,6 +97,26 @@ with tempfile.TemporaryDirectory() as d:
     except ValueError:
         case("no bound raises ahead of the glob check", True, True)
 
+    # --- a bound no fraction can cross is the same config error as naming no bound at all, and the
+    # silent half of it: a ceiling of 1 (the live `0.1` with its `0.` lost) or 10 (a percent) is
+    # never exceeded, a floor of 0 never undercut, so the lane prints `ok` for good. The legal
+    # extremes stay legal, because "every record" and "none may" are real settings.
+    write(tmp, detailed=12, bare=57)                                   # 17%: inside every band below
+    for name, kw in (("ceiling 1 (the lost '0.')", {"max_fraction": 1}),
+                     ("ceiling 10 (a percent)", {"max_fraction": 10}),
+                     ("ceiling -0.1", {"max_fraction": -0.1}),
+                     ("floor 0", {"min_fraction": 0}),
+                     ("floor 6 (a percent)", {"min_fraction": 6}),
+                     ("floor True", {"min_fraction": True}),
+                     ("floor '0.5' as text", {"min_fraction": "0.5"})):
+        try:
+            run(lane(tmp, **kw))
+            case(f"{name} raises", "returned", "ValueError")
+        except ValueError as exc:
+            case(f"{name} raises", "NOT being evaluated" in str(exc), True)
+    case("floor 1.0 is legal and fires", (run(lane(tmp, min_fraction=1.0)) or "").endswith("(floor 100%)"), True)
+    case("ceiling 0.0 is legal and fires", "ABOVE the ceiling 0%" in (run(lane(tmp, max_fraction=0.0)) or ""), True)
+
     # --- min_records still gates: too little traffic is not a verdict in either direction.
     write(tmp, detailed=2, bare=0)
     case("below min_records, ceiling abstains", run(lane(tmp, max_fraction=0.10)), None)

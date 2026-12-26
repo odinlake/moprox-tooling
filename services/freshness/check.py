@@ -493,6 +493,23 @@ def check_jsonl_fraction(lane, skips):
     if "min_fraction" not in lane and "max_fraction" not in lane:
         raise ValueError("a jsonl_fraction lane must set min_fraction (floor), max_fraction "
                          "(ceiling) or both — the lane is NOT being evaluated")
+    # And the bound has to be a fraction. A floor of 0 can never be undercut and a ceiling of 1 can
+    # never be exceeded, so either one evaluates to `ok` on every run for the rest of the estate's
+    # life with no err — the silent-forever class PAUSE_MAX_DAYS refuses for a pause's end date,
+    # and one keystroke away from the values lanes.json carries today: of the 94 single-character
+    # numeric edits of `min_fraction: 0.6` and `max_fraction: 0.1`, driven through this function on
+    # corpora at 0%, 17% and 100%, 20 were crossed by none of the three (`0.1` -> `1.1`, `10.1`,
+    # `90.1`; `0.6` -> `0.0`, `-0.6`), so the lane watching for Amex alert detail to return would
+    # have gone quiet for good while reporting itself ok. A floor of 1.0 ("every record") and a
+    # ceiling of 0.0 ("none may") are real settings and stay legal; their opposites are not.
+    for key, shape, inside in (("min_fraction", "(0, 1]", lambda v: 0 < v <= 1),
+                               ("max_fraction", "[0, 1)", lambda v: 0 <= v < 1)):
+        v = lane.get(key)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not inside(v):
+            raise ValueError(f"{key} must be a number in {shape}, not {v!r} — the lane is NOT "
+                             f"being evaluated")
     last_n = lane.get("last_n")
     if ("window_h" in lane) == (last_n is not None):
         raise ValueError("a jsonl_fraction lane must set exactly one of window_h (trailing hours) "
