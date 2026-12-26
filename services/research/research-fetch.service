@@ -10,4 +10,5 @@ Environment=HOME=/home/mikael
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=/home/mikael/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/research/research_watch.py fetch
-TimeoutStartSec=90min
+# Under the hour between the 06:10 fetch and the 07:10 weekly run that reads its file.
+TimeoutStartSec=45min

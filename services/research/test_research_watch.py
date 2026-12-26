@@ -101,7 +101,7 @@ try:
 finally:
     rw.urllib.request.urlopen, rw.time.sleep = _real_open, _real_sleep
 
-# fetch stores each page as it arrives: a refusal on page 2 still raises, and page 1 is kept
+# fetch stores each page as it arrives: a first refusal on page 2 only warns, and page 1 is kept
 from datetime import datetime, timezone
 now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 page1 = feed.replace("2026-12-11T18:59:07Z", now)
@@ -113,15 +113,33 @@ rw.GAP = tmp / "store" / "fetch-gap.json"      # not the live store: fetch() wri
 rw.CONF = {"categories": ["cs.AI"], "fetch_max": 1000}
 _real_get, rw._get, rw.time.sleep = rw._get, _pages, lambda s: None
 try:
-    try:
-        rw.fetch(3); raise AssertionError("a refused page did not raise")
-    except urllib.error.HTTPError as e:
-        assert e.code == 429
+    assert rw.fetch(3) == 1
     assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031"]
     # ... and records the pages BEHIND it, which the next run's own cut (24 h newer) would call old:
     # that run fetches back to THIS run's cut instead, and clears the marker once it has.
     gap = json.loads(rw.GAP.read_text())
     assert gap["start"] == 200 and rw.time.time() - gap["cut"] > 2.9 * 86400, gap
+    assert 0 <= rw.time.time() - gap["since"] < 60, gap
+    # A streak of refusals: `since` is kept from the first one, and past GAP_ALERT_H the run fails.
+    def _refuse(marker, exc=_h429):
+        """-> (raised, the marker afterwards)"""
+        rw.GAP.write_text(json.dumps(marker))
+        def get(url, **kw): raise exc
+        rw._get = get
+        try:
+            rw.fetch(3); raised = False
+        except type(exc):
+            raised = True
+        return raised, json.loads(rw.GAP.read_text())
+    t = rw.time.time()
+    for hours, want in ((35, False), (37, True)):
+        raised, m = _refuse({"cut": gap["cut"], "start": 0, "since": t - hours * 3600})
+        assert raised is want and m["since"] == t - hours * 3600 and m["cut"] == gap["cut"], (hours, raised, m)
+    raised, m = _refuse({"cut": gap["cut"], "start": 0})     # a marker from before `since` existed
+    assert not raised and m["since"] >= t, m
+    assert not _refuse(gap, TimeoutError("read timed out"))[0]
+    assert _refuse(gap, _h404)[0] and _refuse(gap, ValueError("not a feed"))[0]   # not a refusal: fails at once
+    rw.GAP.write_text(json.dumps(gap))
     behind = feed.replace("2612.19031v2", "2612.19032v2").replace(
         "2026-12-11T18:59:07Z", datetime.fromtimestamp(rw.time.time() - 2.5 * 86400, timezone.utc)
         .strftime("%Y-%m-%dT%H:%M:%SZ"))

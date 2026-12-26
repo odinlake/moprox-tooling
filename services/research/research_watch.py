@@ -7,7 +7,7 @@ posted on telegram." And of the filter: "make sure the keyword filter can be ada
 agents or as the public vocabulary changes with or without my input".
 
 THE SHAPE (the one the published tools share: ArxivDigest, paperweight, Sci-Surf)
-  fetch    daily, no model. New arXiv listings in the categories of research.json, appended to
+  fetch    twice a day, no model. New arXiv listings in the categories of research.json, appended to
            ~/.local/share/moprox/research/candidates.jsonl.
   weekly   Monday. (1) Score the week's papers against the keyword list. (2) The top TOP_N, plus
            EXPLORE papers drawn at random from those NO keyword matched, go to the `scout` agent
@@ -78,6 +78,7 @@ RETRY_WAITS = (10, 30, 90, 300)   # seconds before attempts 2 to 5; then the las
 PAPER_WAITS = (10, 30, 90)        # one paper's text: the weekly run should not wait 300 s for it
 RETRY_CODES = {429, 500, 502, 503, 504}
 RETRY_AFTER_MAX = 300
+GAP_ALERT_H = 36                  # refused for this long: the fetch fails instead of warning
 
 
 def _get(url, timeout=60, waits=RETRY_WAITS):
@@ -143,13 +144,19 @@ def fetch(days):
     moves 24 h forward every day -- a day later the same listings are older than the new cut and
     the loop counts them `old`. So a refusal records its own cut as a gap and the next run fetches
     back to it, but no further than WEEK_DAYS: no later weekly run can read an older listing, and
-    a deeper gap can outgrow fetch_max and then never be covered."""
+    a deeper gap can outgrow fetch_max and then never be covered.
+
+    A refusal therefore loses nothing, and until refusals have lasted GAP_ALERT_H it is a warning
+    and a normal return. After that, or on any error that is not arXiv refusing, it raises."""
     STORE.mkdir(parents=True, exist_ok=True)
     have = load_candidates()
     cut = time.time() - days * 86400
+    since = None                                       # first refused run of the current streak
     if GAP.exists():
         try:
-            gap = float(json.loads(GAP.read_text())["cut"])
+            marker = json.loads(GAP.read_text())
+            gap = float(marker["cut"])
+            since = marker.get("since")
             cut = min(cut, max(gap, time.time() - WEEK_DAYS * 86400))
         except Exception as exc:
             # Reported, not raised: an unreadable marker is no reason to skip the day's listings.
@@ -169,12 +176,22 @@ def fetch(days):
             # at PRIORITY=6 and the sole err-level record is systemd's cause-free "Failed to start
             # research-fetch.service" (claude-dev, 2026-12-17 and 2026-12-18T04:50:01Z, HTTP 429).
             # paper_text() handles its own refusals, which is why this belongs here and not in _get.
-            GAP.write_text(json.dumps({"cut": cut, "start": start}))
-            errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; "
-                       f"the {len(new)} new listing(s) from earlier pages are stored, and the "
-                       f"listings behind start={start} are recorded in {GAP.name} as a gap back to "
-                       f"{datetime.fromtimestamp(cut, timezone.utc):%Y-%m-%dT%H:%M:%SZ}, which the "
-                       "next run fetches back to instead of its own --days cut", exc)
+            now = time.time()
+            since = since or now
+            GAP.write_text(json.dumps({"cut": cut, "start": start, "since": since}))
+            iso = lambda ts: f"{datetime.fromtimestamp(ts, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+            kept = (f"the {len(new)} new listing(s) from earlier pages are stored, and the listings "
+                    f"behind start={start} are recorded in {GAP.name} as a gap back to {iso(cut)}, "
+                    "which the next run fetches back to instead of its own --days cut")
+            # Only what _get retries is arXiv refusing; a feed that does not parse or a 400 will
+            # not heal by the next run and fails at once.
+            refused = isinstance(exc, OSError) and getattr(exc, "code", 429) in RETRY_CODES
+            if refused and now - since < GAP_ALERT_H * 3600:
+                errlog.warn(f"research-watch fetch: arXiv refused the listing at start={start}; {kept}. "
+                            f"Fails the unit once this has lasted {GAP_ALERT_H} h (since {iso(since)})", exc)
+                return len(new)                        # the marker stays: the gap is still owed
+            errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; {kept}. "
+                       f"No run has read the listing to its end since {iso(since)}", exc)
             raise
         if not rows:
             covered = True
