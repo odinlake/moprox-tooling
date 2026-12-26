@@ -64,6 +64,7 @@ FEEDBACK = DATA / "feedback.jsonl"
 ISSUES_API = "http://logview.lan:8016/api/issues"
 ARXIV = "https://export.arxiv.org/api/query"
 ATOM = {"a": "http://www.w3.org/2005/Atom"}
+OPENSEARCH = {"o": "http://a9.com/-/spec/opensearch/1.1/"}
 UA = {"User-Agent": "research-watch/1.0 (personal weekly digest)"}
 
 TOP_N, EXPLORE = 40, 15       # papers shown to scout: best by keyword, and random unmatched
@@ -104,6 +105,22 @@ def _get(url, timeout=60, waits=RETRY_WAITS):
             wait, last = waits[attempt], exc
         errlog.warn(f"research-watch: GET {url[:120]} failed (attempt {attempt + 1}), retrying in {wait} s", last)
         time.sleep(wait)
+
+
+def feed_total(xml_text):
+    """arXiv's own `opensearch:totalResults` for the query, or None if the feed carries none.
+
+    It is the only thing in an entry-less feed that tells "you have paged past the last result"
+    from "arXiv answered the query with nothing", and arXiv really does both, with HTTP 200 and
+    the same empty <feed> otherwise. Measured against the live API 2026-12-26T08:35Z:
+      start=200 of a 36-result query -> 200, totalResults 36, startIndex 200, no entries
+      a query matching nothing        -> 200, totalResults 0,  startIndex 0,   no entries
+    So the number is trustworthy in the first shape and is the whole fault in the second, which is
+    why fetch() checks it against the run's own first page and not only against `start`."""
+    try:
+        return int((ET.fromstring(xml_text).findtext("o:totalResults", "", OPENSEARCH) or "").strip())
+    except (ET.ParseError, ValueError):
+        return None
 
 
 def parse_feed(xml_text):
@@ -164,12 +181,14 @@ def fetch(days):
                        "was refused are NOT re-covered; fetching the plain --days window", exc)
     q = " OR ".join(f"cat:{c}" for c in CONF["categories"])
     new, start, page, covered = [], 0, 200, False
+    first_total = None                                 # totalResults the run's first page reported
     while start < CONF["fetch_max"]:
         url = ARXIV + "?" + urllib.parse.urlencode({
             "search_query": q, "sortBy": "submittedDate", "sortOrder": "descending",
             "start": start, "max_results": page})
         try:
-            rows = parse_feed(_get(url))
+            xml = _get(url)
+            rows = parse_feed(xml)
         except Exception as exc:
             # _get warns at level 4 on every refusal it SURVIVES and then re-raises bare, so the
             # one that ends the run was the only one saying nothing: the traceback lands on stderr
@@ -193,8 +212,37 @@ def fetch(days):
             errlog.err(f"research-watch fetch: giving up on the arXiv listing at start={start}; {kept}. "
                        f"No run has read the listing to its end since {iso(since)}", exc)
             raise
+        total = feed_total(xml)
+        if start == 0:                                 # page 0, and only page 0, sets the yardstick:
+            first_total = total                        # None if it carried no count, and then the
+                                                       # run has nothing to measure a later page by
         if not rows:
-            covered = True
+            # A page with no listings is NOT evidence that the window is read back to `cut`, and
+            # `covered` would unlink GAP -- the only record of the pages an earlier run was refused,
+            # which nothing else can reconstruct. Paging therefore stops only when arXiv's own count
+            # says there was a result set and `start` is past its end, and that count must not have
+            # SHRUNK since PAGE 0 -- not since whichever page first happened to carry a count. This
+            # query covers whole categories (cat:cs.AI alone answered totalResults 221980 on
+            # 2026-12-26T11:4xZ), so a later page claiming a figure small enough for `start` to be
+            # past it contradicts the same run's first page and is arXiv answering with nothing,
+            # which `start >= total` alone reads as the end of the listing. `first_total` must
+            # therefore exist: a page 0 that carried no count leaves the run with no yardstick at
+            # all, and an unmeasurable entry-less page is recorded, not believed. Anything that
+            # fails any bar is recorded exactly as a refusal is, because that is what it is. It does
+            # not re-raise: the earlier pages are already stored, the err is the report, and raising
+            # would skip the 35-day trim and the empty-store check below.
+            if total and first_total and start >= total and total >= first_total:
+                covered = True
+            else:
+                GAP.write_text(json.dumps({"cut": cut, "start": start}))
+                why = (f"its own totalResults says {total}, and page 0 of this run said "
+                       f"{first_total}" if first_total else
+                       f"page 0 of this run carried no totalResults, so there is nothing to measure "
+                       f"this page's {total} against")
+                errlog.err(f"research-watch fetch: arXiv returned a page with no listings at "
+                           f"start={start} while {why}, so the window is NOT read back to "
+                           f"{datetime.fromtimestamp(cut, timezone.utc):%Y-%m-%dT%H:%M:%SZ}; "
+                           f"recorded in {GAP.name} as a gap, which the next run fetches back to")
             break
         old, fresh = 0, []
         for r in rows:
@@ -213,7 +261,8 @@ def fetch(days):
         time.sleep(3)                                  # arXiv asks for 3 s between API calls
     if covered:
         GAP.unlink(missing_ok=True)                    # read back to `cut`: nothing is owed
-    else:
+    elif start >= CONF["fetch_max"]:                   # fell out of the loop, which is now the only
+        # way to be uncovered without the entry-less arm above having reported its own reason.
         # Budget ran out with the last page still newer than `cut`, so the listings between it and
         # `cut` were read by nobody and no later run reads them (the loop pages newest-first and
         # `cut` moves 24 h forward every day). SAID, NOT RECORDED as a gap: GAP is the next run's

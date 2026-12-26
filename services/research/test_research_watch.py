@@ -143,11 +143,57 @@ try:
     behind = feed.replace("2612.19031v2", "2612.19032v2").replace(
         "2026-12-11T18:59:07Z", datetime.fromtimestamp(rw.time.time() - 2.5 * 86400, timezone.utc)
         .strftime("%Y-%m-%dT%H:%M:%SZ"))
+    # An entry-less feed. arXiv serves every shape below with HTTP 200 and means different things by
+    # them: "you have paged past the last result" only when its own totalResults says there WAS a
+    # result set and `start` is past its end; otherwise "I answered your query with nothing".
+    # Measured against the live API 2026-12-26: cat:cs.AI -> totalResults 221980 on page 0 AND on
+    # start=200, a query matching nothing -> totalResults 0 with startIndex 0 and no entries.
+    OS = 'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"'
+    entryless = lambda total, at: (
+        f'<feed xmlns="http://www.w3.org/2005/Atom" {OS}><opensearch:totalResults>{total}'
+        f'</opensearch:totalResults><opensearch:startIndex>{at}</opensearch:startIndex></feed>')
+    # `page1` carries NO opensearch block -- the real shape of a feed served without one -- so a page
+    # 0 that gives the run a yardstick has to be built; production page 0 always carries its count.
+    counted = lambda total: page1.replace(
+        '<feed xmlns="http://www.w3.org/2005/Atom">',
+        f'<feed xmlns="http://www.w3.org/2005/Atom" {OS}><opensearch:totalResults>{total}'
+        '</opensearch:totalResults>')
     empty = '<feed xmlns="http://www.w3.org/2005/Atom"/>'
-    rw._get = lambda url, **kw: page1 if "start=0&" in url else (behind if "start=200&" in url else empty)
+    assert rw.feed_total(entryless(2, 400)) == 2 and rw.feed_total(entryless(0, 0)) == 0
+    assert rw.feed_total(counted(221980)) == 221980 and rw.feed_total(page1) is None
+    assert rw.feed_total(empty) is None and rw.feed_total("not xml") is None
+    rw._get = lambda url, **kw: (counted(400) if "start=0&" in url else
+                                 behind if "start=200&" in url else entryless(400, 400))
     rw.fetch(1)                           # 1 day: without the gap, 2612.19032 is 1.5 d too old
     assert [json.loads(l)["id"] for l in rw.CAND.read_text().splitlines()] == ["2612.19031", "2612.19032"]
     assert not rw.GAP.exists(), "the gap was re-covered and should have been cleared"
+    # The entry-less arm, every bar of it. Each row reaches the arm at start=200 and differs in one
+    # thing; only the first is "you paged past the end", so only the first may clear the gap. The
+    # last is why the yardstick is pinned to page 0 and not to the first page that happens to carry
+    # a count: an entry-less page must not be allowed to certify itself.
+    for name, p0, body, clears in (
+            ("past_end",     counted(200),    entryless(200, 200),    True),
+            ("shrunk",       counted(221980), entryless(5, 200),      False),   # a collapse, not an end
+            ("not_past_end", counted(221980), entryless(221980, 200), False),   # 200 is not past it
+            ("zero_total",   counted(221980), entryless(0, 200),      False),   # what `start >= total`
+            ("empty",        counted(221980), empty,                  False),   # alone gets wrong
+            ("no_yardstick", page1,           entryless(200, 200),    False),   # page 0 had no count
+    ):
+        rw.GAP.write_text(json.dumps({"cut": rw.time.time() - 3 * 86400, "start": 200}))
+        errs, _real_err = [], rw.errlog.err
+        rw.errlog.err = lambda *a, **kw: errs.append(a[0])
+        try:
+            rw._get = lambda url, **kw: p0 if "start=0&" in url else body
+            rw.fetch(1)
+        finally:
+            rw.errlog.err = _real_err
+        if clears:
+            assert not rw.GAP.exists() and not errs, (name, errs)
+            continue
+        assert rw.GAP.exists(), f"{name}: an entry-less page cleared the gap"
+        assert json.loads(rw.GAP.read_text())["start"] == 200, (name, rw.GAP.read_text())
+        assert len(errs) == 1 and "no listings at start=200" in errs[0], (name, errs)
+    rw.GAP.unlink(missing_ok=True)
     # A gap older than the weekly run's window is owed only back to that window: nothing reads further.
     ago = lambda d: datetime.fromtimestamp(rw.time.time() - d * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for days, want in ((3, 1), (30, 5)):  # an explicit --days beyond the window is not shortened by a gap
