@@ -200,11 +200,12 @@ raised, errs, out = run([{"name": "a", "kind": "stub", "detail": "a stale"},
                          tg(expected_stale=pause()), polar(expected_stale=pause())])
 case("unrelated lane still raised", raised, [("a", "a stale")])
 
-# --- the shipped file: every expected_stale in it parses, and the two it was added for are there.
+# --- the shipped file: every expected_stale in it parses. technogym-cardio, the other lane it was
+# added for, left lanes.json on 2026-12-26 with the suspended Technogym lane.
 cfg = json.loads((Path(__file__).resolve().parent / "lanes.json").read_text())
 declared = {l["name"]: check.expected_stale(l, TODAY) for l in cfg["lanes"] if "expected_stale" in l}
-case("shipped lanes.json: the paused lanes", sorted(declared), ["polar", "technogym-cardio"])
-case("shipped lanes.json: both end 2027-01-10", {v[1] for v in declared.values()}, {"2027-01-10"})
+case("shipped lanes.json: the paused lanes", sorted(declared), ["polar"])
+case("shipped lanes.json: it ends 2027-01-10", {v[1] for v in declared.values()}, {"2027-01-10"})
 
 print(f"{sum(results)}/{len(results)} ok")
 sys.exit(0 if all(results) else 1)

@@ -221,16 +221,12 @@ def _log_usage(agent, j):
         pass
     return rec
 
-# Best-effort freshening of a lane an agent is about to read. Coach's belt traces (speed/incline) come
-# from the Technogym console, which syncs to mywellness LATER than Polar does — measured 2026-08-03, a
-# session ending ~12:18 appeared ~12:50, while polar-fetch had it within 5 min. So pull right before
-# coach runs, on EVERY path (a new session via polar_fetch, and a Telegram reply via route.py — the
-# reply usually comes later, which is exactly when the trace has landed). Cheap: ~3 s, and it fetches
-# nothing when there is nothing new. Never allowed to block or fail the agent.
-# The fetcher is the one in the tree THIS file runs from. It used to name ~/projects/moprox-tooling,
-# the shared development checkout, which is pulled every week or two: production's event-driven
-# path (most technogym writes) ran a fetcher up to 30 commits behind the nightly unit's /opt copy.
-PRE_RUN = {"coach": [sys.executable, str(Path(__file__).resolve().parents[1] / "technogym/technogym_fetch.py")]}
+# Best-effort freshening of a lane an agent is about to read: agent -> command, run (up to 120 s)
+# before every invocation of that agent. Empty since 2026-12-26: its one entry pulled Technogym belt
+# traces before coach, and the operator suspended that lane, so coach starts as soon as Polar data is
+# in. How to resume it: services/technogym/README.md. A fetcher named here must come from the tree
+# THIS file runs from (Path(__file__)), never the shared development checkout.
+PRE_RUN = {}
 
 
 def _pre_run(agent):

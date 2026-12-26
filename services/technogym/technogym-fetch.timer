@@ -1,3 +1,5 @@
+# SUSPENDED 2026-12-26 (operator): disabled on claude-dev, do not enable. See README.md here. The
+# comments below describe the lane as it ran before that.
 [Unit]
 Description=Nightly Technogym cardio backstop (the fresh pull happens before coach runs)
 [Timer]
