@@ -234,7 +234,15 @@ def fetch(days):
             if total and first_total and start >= total and total >= first_total:
                 covered = True
             else:
-                GAP.write_text(json.dumps({"cut": cut, "start": start}))
+                # `since` dates the DEBT, not the run that noticed it, and GAP_ALERT_H is read off
+                # the marker by the refusal arm above. So this arm must carry an existing `since`
+                # forward: a marker written here on top of a refusal streak's would otherwise drop
+                # it, the next refusal would stamp `since` with its own `now`, and a gap owed for
+                # days would never fail the unit as long as one entry-less page kept landing
+                # between the refusals that date it. An undated gap is stamped here for the same
+                # reason the refusal arm stamps one: this arm's gap is owed just as long.
+                GAP.write_text(json.dumps({"cut": cut, "start": start,
+                                           "since": since or time.time()}))
                 why = (f"its own totalResults says {total}, and page 0 of this run said "
                        f"{first_total}" if first_total else
                        f"page 0 of this run carried no totalResults, so there is nothing to measure "

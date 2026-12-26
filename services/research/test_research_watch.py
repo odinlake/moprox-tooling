@@ -191,8 +191,25 @@ try:
             assert not rw.GAP.exists() and not errs, (name, errs)
             continue
         assert rw.GAP.exists(), f"{name}: an entry-less page cleared the gap"
-        assert json.loads(rw.GAP.read_text())["start"] == 200, (name, rw.GAP.read_text())
+        m = json.loads(rw.GAP.read_text())
+        assert m["start"] == 200, (name, m)
+        assert 0 <= rw.time.time() - m["since"] < 60, (name, m)   # the table's markers are undated
         assert len(errs) == 1 and "no listings at start=200" in errs[0], (name, errs)
+    # `since` dates the debt, not the run that noticed it: an entry-less page landing on a refusal
+    # streak's marker keeps the streak's clock, so the next refusal still fails the unit at
+    # GAP_ALERT_H instead of restarting from zero (i-20261226-114018).
+    t0 = rw.time.time() - (rw.GAP_ALERT_H + 1) * 3600
+    rw.GAP.write_text(json.dumps({"cut": rw.time.time() - 3 * 86400, "start": 200, "since": t0}))
+    _real_err = rw.errlog.err
+    rw.errlog.err = lambda *a, **kw: None
+    try:
+        rw._get = lambda url, **kw: counted(221980) if "start=0&" in url else entryless(0, 200)
+        rw.fetch(1)
+    finally:
+        rw.errlog.err = _real_err
+    kept = json.loads(rw.GAP.read_text())
+    assert kept["since"] == t0, kept
+    assert _refuse(kept)[0], f"a gap owed since {rw.GAP_ALERT_H + 1} h ago no longer fails the unit"
     rw.GAP.unlink(missing_ok=True)
     # A gap older than the weekly run's window is owed only back to that window: nothing reads further.
     ago = lambda d: datetime.fromtimestamp(rw.time.time() - d * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
