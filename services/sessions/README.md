@@ -91,7 +91,9 @@ The flag is consumed whether or not the launch succeeds, so a crash loop can't s
 20 minutes) runs `/usr/local/bin/moprox-dev-fresh dev`, which drops a one-shot `dev.fresh` flag and
 restarts the unit. The launcher then starts a NEW session with a lean handoff
 (`MOPROX_HANDOFF_MODE=lean`: unfinished work from the last 24 h, compaction summaries excluded, at
-most 25 lines) and no recap to the operator. Why: a thread that only ever resumed, forked and
+most 25 lines) and no recap to the operator. The session's own unfinished steps are also carried from
+the previous lean note (`<id>.handoff.md`), each marked `(since <date>)`, for at most 5 days, so a
+skipped night loses nothing; items that only wait on the operator are not carried. Why: a thread that only ever resumed, forked and
 compacted carried every closed topic forward, which cost context on every step and pulled answers
 off topic. Nothing is lost: the old transcript stays on disk and in the thread archive. A fresh
 start is a new registration, so dev no longer needs the weekly `moprox-dev-cycle@dev.timer`

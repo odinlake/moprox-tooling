@@ -45,13 +45,21 @@ Do not invent anything not in the transcript. If the transcript is empty or unre
 # was said in the last LEAN_HOURS, with the compaction summaries (which ARE the old baggage) left
 # out, and a handoff that names unfinished work from that window and nothing else. Nothing is lost
 # by this: the transcript stays on disk and `topics` / `thread-search` find it on demand.
+# The one thing carried on purpose is the session's OWN unfinished steps from the previous lean note,
+# read from the note itself for up to CARRY_DAYS. Until 2026-12-26 they survived only because the
+# launcher's start prompt, which quotes the note, fell inside the 24 h window by seconds: one skipped
+# night and they were gone (i-20261226-062335).
 LEAN = os.environ.get("MOPROX_HANDOFF_MODE") == "lean"
 LEAN_HOURS = float(os.environ.get("MOPROX_HANDOFF_LEAN_HOURS", "24"))
+CARRY_DAYS = 5                                       # an item older than this is dropped
+LEAN_HEADING = "## Unfinished from the last day"     # how a lean note is told from a full handoff
+START_PROMPT = "This is a scheduled fresh start of your session"     # dev-launch.sh, nightly start
 
 ASK_LEAN = """You are writing a SHORT handoff for yourself. You are a long-running Claude Code dev
 session that is restarted fresh every night on purpose, so that closed topics stop riding along in
 context. Below is ONLY the last day's conversation (operator turns and your own replies; tool output
-omitted). Do NOT use any tools: answer from the transcript alone. Markdown, terse, no em dashes.
+omitted), followed by the PREVIOUS NOTE from the last such restart if there is one. Do NOT use any
+tools: answer from the text below alone. Markdown, terse, no em dashes.
 
 ## Unfinished from the last day
 Only work the operator asked for that is NOT finished, or that you said you would check later, each
@@ -61,13 +69,23 @@ An open pull request of yours is never "waiting on the operator to merge": the o
 rule is that you merge and deploy your own finished work yourself, without asking. List such a PR as
 YOUR next step ("merge and deploy PR #N"); only steps that truly need his hands (running a command
 on a box you cannot reach, a decision, a device) are his.
+## Carried over
+Items from the PREVIOUS NOTE (any section of it) that the transcript does not take up again. Carry an
+item ONLY if it is YOUR OWN next step and the transcript does not show it finished, withdrawn or
+replaced. A problem you noted that may come back, or whose cause is unknown, counts as your own step
+(to check it), even if the note names no action. Keep its identifiers and mark it "(since YYYY-MM-DD)": the date it already has, else the
+date the previous note was written. Drop an item whose date is before the oldest date to carry, given
+below. Do NOT carry an item that only waits on the operator (a test, a decision, a setting or a device
+in his hands), nor your own steps that cannot start until he has done his: he can raise it himself.
+Omit the section if nothing qualifies.
 ## Instructions given in the last day that still apply
 Only standing instructions the operator gave in this window (how to work, what not to do). Not
 decisions about finished work. Omit the section if there were none.
 
-Hard limits: at most 25 lines in total. Do NOT list finished work, do NOT list older open items,
-do NOT recap the day. Anything not listed can be looked up later; leaving it out is the point.
-Do not invent anything not in the transcript."""
+Hard limits: at most 25 lines in total. Do NOT list finished work, do NOT recap the day. Apart from
+"Carried over", list nothing older than the last day. Anything not listed can be looked up later;
+leaving it out is the point.
+Do not invent anything not in the transcript or the previous note."""
 
 
 def _recent(j, cutoff):
@@ -89,6 +107,8 @@ def conversation(path):
         if LEAN and (j.get("isCompactSummary") or not _recent(j, cutoff)):
             continue
         t = j.get("type"); m = j.get("message") or {}; c = m.get("content")
+        if LEAN and t == "user" and isinstance(c, str) and c.lstrip().startswith(START_PROMPT):
+            continue                      # it quotes the previous note, which previous_note() reads
         if t == "user" and isinstance(c, str) and c.strip():
             out.append("USER: " + c.strip())
         elif t == "assistant" and isinstance(c, list):
@@ -99,6 +119,33 @@ def conversation(path):
     if len(text) > MAX_CHARS:
         text = "[... earlier turns omitted ...]\n\n" + text[-MAX_CHARS:]
     return text
+
+
+def previous_note(path):
+    """The last LEAN note at `path` -> (text, date written), or ("", None) if there is none to carry
+    from: no file, emptied, a full rollover handoff, too old, or nothing listed in it."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read().strip()
+        written = datetime.datetime.fromtimestamp(os.path.getmtime(path))
+    except FileNotFoundError:
+        return "", None                   # the first fresh start of this id
+    lines = [l.strip() for l in text.splitlines()]
+    if LEAN_HEADING not in lines or datetime.datetime.now() - written >= datetime.timedelta(days=CARRY_DAYS + 1):
+        return "", None
+    if not any(l and not l.startswith("#") and not l.startswith("Nothing in progress.") for l in lines):
+        return "", None
+    return text, written.date()
+
+
+def lean_input(text, note, written):
+    """What the distiller reads in lean mode: today's date, the transcript, then the previous note."""
+    today = datetime.date.today()
+    out = (f"Today is {today}. Oldest date to carry: {today - datetime.timedelta(days=CARRY_DAYS)}.\n\n"
+           + (text or "(no conversation in the last day)"))
+    if note:
+        out += f"\n\n---- PREVIOUS NOTE (written {written}) ----\n{note}"
+    return out
 
 
 def summarise(text):
@@ -123,13 +170,23 @@ def main():
     except Exception as e:
         text = ""
         print(f"dev-handoff: could not read {src}: {e}", file=sys.stderr)
-    body, how = "", "summarised"
-    if text:
+    note, written = "", None
+    if LEAN:
         try:
-            body = summarise(text)
+            note, written = previous_note(dst)
+        except Exception as e:
+            # <3> is errlog.err's mechanism, inlined: this script is deployed as a flat copy in
+            # /usr/local/bin, with no services/lib beside it.
+            print(f"<3>dev-handoff: could not read the previous note {dst}: {e}", file=sys.stderr)
+    body, how = "", "summarised"
+    if text or note:
+        try:
+            body = summarise(lean_input(text, note, written) if LEAN else text)
         except Exception as e:
             print(f"dev-handoff: summariser failed ({type(e).__name__}: {str(e)[:120]}); using raw tail", file=sys.stderr)
             body, how = "## Raw tail of the previous thread (summariser unavailable)\n\n" + text[-8000:], "raw tail"
+            if note:                      # keep it whole, so the next night can still carry from it
+                body += f"\n\n---- PREVIOUS NOTE (written {written}) ----\n{note}"
     else:
         body, how = ("Nothing in progress. (No conversation in the last day.)" if LEAN else
                      "(the previous transcript held no readable conversation)"), "empty"
