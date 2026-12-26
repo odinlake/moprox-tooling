@@ -1,4 +1,4 @@
-# Recycle the MX DEV session weekly, Tuesday 03:00 (low-traffic). dev=Tue, cook=Wed, coach=Fri,
+# Recycle the MX DEV session weekly, Tuesday 03:00 (low-traffic). dev=Tue, cook=Wed, secretary=Thu, coach=Fri,
 # bard=Sat, so only one registration rotates per day and no two sessions ever restart together.
 # Activates moprox-dev-cycle@dev.service. (Was moprox-dev-cycle@one.timer until the three dev
 # sessions were consolidated on 2026-12-10.)

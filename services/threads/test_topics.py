@@ -43,6 +43,7 @@ def test_caller_scopes():
     assert t.caller_scopes("") is None                      # the operator's own shell
     assert t.caller_scopes("moprox-dev@dev") is None
     assert t.caller_scopes("moprox-dev@cook") == {"cook"}
+    assert t.caller_scopes("moprox-dev@secretary") == {"secretary"}
     assert t.caller_scopes("moprox-axis") is None
     assert t.caller_scopes("moprox-dev@coach") == {"coach"}
     assert t.caller_scopes("moprox-dev@bard") == {"bard"}

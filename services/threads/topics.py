@@ -15,11 +15,11 @@ raising old topics unprompted, and the operator wants agents on topic. Lookup, n
     topics --build --dry-run    show what would be summarised; calls no model, writes nothing
 
 WHAT COUNTS AS A CONVERSATION. Transcripts under ~/.claude/projects whose turns carry
-origin.kind == "human": the dev session (cwd /home/mikael), coach, bard, cook and Axis chats. Headless
+origin.kind == "human": the dev session (cwd /home/mikael), coach, bard, cook, secretary and Axis chats. Headless
 `claude -p` runs have no such turns and are skipped, so the ~40 scheduled runs a day never appear.
 
 SCOPE. Each row carries the scope of the conversation it came from: dev (the dev session and Axis),
-coach, bard, cook. A caller sees its own scope; dev, Axis and the operator's own shell see all. The
+coach, bard, cook, secretary. A caller sees its own scope; dev, Axis and the operator's own shell see all. The
 caller is read from MOPROX_AGENT, which every unit sets (services/audit). This is a relevance
 filter between agents that share one box and one user, not an access control.
 
@@ -63,6 +63,7 @@ SCOPES = {
     "-home-mikael-projects-private-data-agents-coach": "coach",
     "-home-mikael-projects-private-data-agents-bard": "bard",
     "-home-mikael-projects-private-data-agents-cook": "cook",
+    "-home-mikael-projects-private-data-agents-secretary": "secretary",
 }
 # Prompts the launcher types on the operator's behalf; they are not topics.
 NOT_A_TOPIC = ("This session just reconnected after a restart", "Your previous thread (",
@@ -221,7 +222,7 @@ def canary():
 def caller_scopes(agent):
     """Scopes this caller may list. None = all (dev callers, Axis, the operator's own shell)."""
     name = (agent or "").rsplit("@", 1)[-1].lower()
-    if name in ("coach", "bard", "cook"):
+    if name in ("coach", "bard", "cook", "secretary"):
         return {name}
     if not agent or agent.startswith(("moprox-dev@", "moprox-axis")):
         return None
@@ -231,7 +232,7 @@ def caller_scopes(agent):
 def query(terms, days, scope, agent, today=None):
     allowed = caller_scopes(agent)
     if allowed is not None and not allowed:
-        print("topics: none for %s (only dev, coach, bard and cook hold operator conversations)" % agent); return 0
+        print("topics: none for %s (only dev, coach, bard, cook and secretary hold operator conversations)" % agent); return 0
     if scope:
         if allowed is not None and scope not in allowed:
             print("topics: %s may only list its own scope" % agent); return 2

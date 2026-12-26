@@ -21,7 +21,7 @@
 # This also does the weekly recycle's job (rotating the remote-control registration: a fresh start
 # is a new session id), so an instance on this timer needs no moprox-dev-cycle timer.
 set -euo pipefail
-i="${1:?usage: moprox-dev-fresh <dev|coach|bard|cook> [--now]}"
+i="${1:?usage: moprox-dev-fresh <dev|coach|bard|cook|secretary> [--now]}"
 now="${2:-}"
 S="${MOPROX_DEV_STATE_DIR:-/home/mikael/.local/state/moprox-dev}"
 IDLE_MIN="${MOPROX_DEV_FRESH_IDLE_MIN:-20}"

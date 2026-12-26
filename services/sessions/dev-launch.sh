@@ -1,5 +1,5 @@
 #!/bin/bash
-# moprox-dev-launch <dev|coach|bard|cook> — pick resume-vs-fresh, then run a Claude Code
+# moprox-dev-launch <dev|coach|bard|cook|secretary> — pick resume-vs-fresh, then run a Claude Code
 # remote-control session.
 #
 # WHY THIS EXISTS
@@ -35,7 +35,7 @@
 #   restart instead of pinning the instance in a restart loop.
 set -u
 
-ID="${1:?usage: moprox-dev-launch <dev|coach|bard|cook>}"
+ID="${1:?usage: moprox-dev-launch <dev|coach|bard|cook|secretary>}"
 
 CLAUDE="${MOPROX_DEV_CLAUDE:-/home/mikael/.local/bin/claude}"
 # Overridable for the same reason as $CLAUDE below: so the tests can exercise this script
@@ -146,13 +146,13 @@ fi
 #
 # dev is the estate's one general dev session, in /home/mikael with the shared memory protocol. Until
 # 2026-12-10 there were three of them (one|two|three, "MX dev ONE/TWO/THREE"); the operator
-# consolidated them into this one, which carried on dev one's thread. coach, bard and cook are
+# consolidated them into this one, which carried on dev one's thread. coach, bard, cook and secretary are
 # different agents: each runs in its own directory so that its persona and notebook auto-load from
 # the CLAUDE.md there.
 case "$ID" in
   dev)
     # Remote-session display names (operator, 2026-09-26): agent names stay lowercase everywhere
-    # else, but the REMOTE name uppercases the role: "MX DEV", "MX COACH", "MX BARD", "MX COOK".
+    # else, but the REMOTE name uppercases the role: "MX DEV", "MX COACH", "MX BARD", "MX COOK", "MX SECRETARY".
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
     # lowercase agent ids keep "moprox"; a rename forks the thread on the next start (below).
     RC_NAME="MX DEV"
@@ -168,12 +168,16 @@ case "$ID" in
     ;;
   cook)
     RC_NAME="MX COOK"
-    PROMPT="You are cook, running as a Claude Code session Mikael talks to from the Claude app. Your persona and your notebook auto-load from the CLAUDE.md in this directory and are binding: you help him feed the household, above all food his children will actually eat, by finding and adapting recipes, tallying ingredients and keeping the shopping list. This is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. Your agent id is cook (AGENT_ID=cook is already exported). Because you persist, anything you saw earlier in this thread may be stale: run 'shopping list' in the same turn before you say what is on the shopping list or add to it. When a dish has been cooked and he tells you how it went, or he states a lasting preference, write it to cook-notebook.md in this directory in the same turn, so that it survives this thread."
+    PROMPT="You are cook, running as a Claude Code session Mikael talks to from the Claude app. Your persona and your notebook auto-load from the CLAUDE.md in this directory and are binding: you help him feed the household, above all food his children will actually eat, by finding and adapting recipes, tallying ingredients and keeping the shopping list. This is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. Your agent id is cook (AGENT_ID=cook is already exported). Because you persist, anything you saw earlier in this thread may be stale: run 'shopping list' in the same turn before you say what is on the shopping list or add to it. When a dish has been cooked and he tells you how it went, or he states a lasting preference, write it to notebook.md in this directory in the same turn, so that it survives this thread."
+    ;;
+  secretary)
+    RC_NAME="MX SECRETARY"
+    PROMPT="You are secretary, running as a Claude Code session Mikael talks to from the Claude app. Your persona, the people registry (people.md) and your notebook auto-load from the CLAUDE.md in this directory and are binding: you keep track of people, appointments and expenditures for him. This is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. Your agent id is secretary (AGENT_ID=secretary is already exported). Because you persist, anything you saw earlier in this thread may be stale: read the calendar, the spending data and people.md again in the same turn before you state or change what is in them. When he tells you something to keep, store it in the same turn, so that it survives this thread."
     ;;
   *)
     # Loud and non-zero: an unknown instance would otherwise register a nameless session against the
     # account's bridge pool, which is the one resource this whole design is careful with.
-    echo "moprox-dev-launch: unknown instance '$ID' (expected dev|coach|bard|cook)" >&2
+    echo "moprox-dev-launch: unknown instance '$ID' (expected dev|coach|bard|cook|secretary)" >&2
     exit 64
     ;;
 esac

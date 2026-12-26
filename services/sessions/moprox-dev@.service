@@ -1,6 +1,7 @@
 # A Claude Code remote-control session driven from the Claude app. Templated unit — instance %i names
 # the agent: dev is the estate's one general dev session (three until 2026-12-10), coach is
-# odinlake-ai-coach, bard runs the Yoto, cook plans the household's food.
+# odinlake-ai-coach, bard runs the Yoto, cook plans the household's food, secretary keeps
+# people, appointments and expenditures.
 # Everything agent-specific lives in moprox-dev-launch (session name, system prompt) and, for a
 # non-default working directory, a per-instance drop-in (see moprox-dev@coach.conf). The unit itself
 # is deliberately agent-agnostic so the gates and restart policy below exist in exactly one copy.
@@ -36,7 +37,7 @@
 #
 # Install to /etc/systemd/system, then:
 #   systemctl daemon-reload
-#   systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook
+#   systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook moprox-dev@secretary
 [Unit]
 # systemd has no uppercasing specifier, so this cannot spell the remote name ("MX DEV").
 # Rather than assert a name that is now wrong, it names the INSTANCE, which is lowercase by the

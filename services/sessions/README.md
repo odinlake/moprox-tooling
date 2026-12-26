@@ -5,7 +5,7 @@ sessions driven from the Claude app. Each runs in a restart loop with exponentia
 wedged session self-heals **without losing its thread** — restarts resume the conversation (see
 below); a fresh one is available on request.
 
-Four instances (the three dev sessions `one` `two` `three` were consolidated into `dev` on
+Five instances (the three dev sessions `one` `two` `three` were consolidated into `dev` on
 2026-12-10, at the operator's request; `dev` carried on dev one's thread):
 
 | instance | appears as | working directory | what it is |
@@ -13,6 +13,7 @@ Four instances (the three dev sessions `one` `two` `three` were consolidated int
 | `dev` | MX DEV | `/home/mikael` | the general dev session, on the shared memory ([`../memory/`](../memory/)) |
 | `coach` | MX COACH | `private-data/agents/coach` | odinlake-ai-coach, on Mikael's health and training |
 | `cook` | MX COOK | `private-data/agents/cook` | household food: recipes the children will eat, ingredient tallies, the shopping list |
+| `secretary` | MX SECRETARY | `private-data/agents/secretary` | people (the registry, `people.md`), appointments (Google Calendar), expenditures |
 | `bard` | MX BARD | `private-data/agents/bard` | the kids' Yoto entertainer |
 
 **MX Axis Mundi** (`moprox-axis.service`, since 2026-11-02) is different: a `claude remote-control`
@@ -41,12 +42,17 @@ mkdir -p /etc/systemd/system/moprox-dev@cook.service.d
 install -m644 services/sessions/moprox-dev@cook.conf \
   /etc/systemd/system/moprox-dev@cook.service.d/override.conf
 systemctl daemon-reload
-systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook
+mkdir -p /etc/systemd/system/moprox-dev@secretary.service.d
+install -m644 services/sessions/moprox-dev@secretary.conf \
+  /etc/systemd/system/moprox-dev@secretary.service.d/override.conf
+systemctl daemon-reload
+systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook \
+  moprox-dev@secretary
 systemctl enable --now moprox-dev-fresh@dev.timer moprox-dev-cycle@cook.timer \
-  moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer
+  moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer moprox-dev-cycle@secretary.timer
 systemctl enable --now moprox-creds-warn.timer
 ```
-They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD** and **MX COOK**.
+They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD**, **MX COOK** and **MX SECRETARY**.
 Naming rule (operator, 2026-09-26): agent names are lowercase everywhere else; the REMOTE name uppercases
 the role: MX DEV, MX COACH. (Both helpers are required — the
 unit's `ExecStartPre` calls them; see "Boot & trust robustness" below.)
@@ -215,8 +221,8 @@ Human check any time: `moprox-creds-check --status`.
   sessions to diagnose — each dead one re-clogs the account's registration pool.
 
 ## Weekly recycle (zombie-bridge prevention)
-`moprox-dev-cycle@{dev,cook,coach,bard}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
-<id>`, one weekday each at 03:00 ±10m (dev=Tue, cook=Wed, coach=Fri, bard=Sat). Staggered so **only one session
+`moprox-dev-cycle@{dev,cook,secretary,coach,bard}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
+<id>`, one weekday each at 03:00 ±10m (dev=Tue, cook=Wed, secretary=Thu, coach=Fri, bard=Sat). Staggered so **only one session
 recycles at a time**. Each run now also drops the `.fork` flag, so it
 rotates the bridge registration **without** costing the thread; it is no longer a weekly context reset.
 Each run archives the session's PTY log dated (keeps ~2 weeks) then restarts the instance, so a

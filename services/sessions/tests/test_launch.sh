@@ -67,6 +67,12 @@ ok "$(argv | grep -qx 'MX COOK' && echo 1 || echo 0)" "cook registers as 'MX COO
 ok "$(argv | grep -q 'shopping list' && echo 1 || echo 0)" "cook is told to re-read the shopping list, never recall it"
 ok "$(argv | grep -q 'PROTOCOL.md' && echo 0 || echo 1)" "and does not get the dev memory protocol"
 
+rm -rf "$tmp/state"
+rc=$(run secretary /home/mikael/projects/private-data/agents/secretary)
+ok "$([ "$rc" = 0 ] && echo 1 || echo 0)" "secretary launches (rc=$rc)"
+ok "$(argv | grep -qx 'MX SECRETARY' && echo 1 || echo 0)" "secretary registers as 'MX SECRETARY'"
+ok "$(argv | grep -q 'people.md' && echo 1 || echo 0)" "secretary is pointed at the people registry"
+
 # The three dev instances were consolidated into `dev` on 2026-12-10. A leftover unit or timer for
 # one of them must fail loudly, not register a fourth session.
 rc=$(run two /home/mikael)
