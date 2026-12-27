@@ -104,5 +104,19 @@ case("chain: the middle lane still folds into its root, the leaf is raised", rai
      [("technogym-cardio", "tg 227.7 h"), ("a", "a stale; also covers lane polar: polar 226.9 h")])
 case("chain: err", len(errs), 1)
 
+# --- a dead implied_by on the IMPLYING lane is not a chain: it folds nothing, so it is a root.
+# Three spellings of dead, each of which used to raise technogym-cardio separately and tell the
+# reader it was a chain: a typo, a self-reference, and an explicit null.
+for spelling, imp in (("typo", "polaar"), ("self", "polar"), ("null", None)):
+    raised, errs = run([tg(), polar(implied_by=imp)])
+    case(f"dead implied_by on the implier ({spelling}): still one incident", raised,
+         [("polar", "polar 226.9 h; also covers lane technogym-cardio: tg 227.7 h")])
+    case(f"dead implied_by on the implier ({spelling}): no chain err",
+         [e for e in errs if "chain" in e], [])
+# and the typo itself is still said out loud, on the lane that carries it.
+raised, errs = run([tg(), polar(implied_by="polaar")])
+case("dead implied_by on the implier: the typo is still an err",
+     [("polaar" in e and "polar" in e) for e in errs], [True])
+
 print(f"{sum(results)}/{len(results)} ok")
 sys.exit(0 if all(results) else 1)

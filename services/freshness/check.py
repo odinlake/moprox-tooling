@@ -941,12 +941,19 @@ def fold_implied(lanes, breached):
 
     Returns (to_raise, folded): [(lane, detail)] to raise, and {folded lane name: lane it went to}.
     An `implied_by` naming no lane in the file is a typo that would otherwise disable the fold
-    without a word, so it is an err on every run, breach or not.
+    without a word, so it is an err on every run, breach or not. It disables that lane's OWN fold
+    only: the lane is still a root, and a lane naming it is folded into it as usual.
     """
     names = {l.get("name") for l in lanes}
+
+    def folds_somewhere(l):
+        """Can `l`'s own breach be folded away? Only if its implied_by names another lane here."""
+        imp = l.get("implied_by")
+        return imp is not None and imp in names and imp != l.get("name")
+
     for l in lanes:
         imp = l.get("implied_by")
-        if imp is not None and (imp not in names or imp == l.get("name")):
+        if imp is not None and not folds_somewhere(l):
             errlog.err(f"freshness: lane {l.get('name')} has implied_by {imp!r}, which names no "
                        f"other lane in {LANES.name} — its breaches are NOT folded and are raised "
                        f"on their own", ValueError(imp))
@@ -954,7 +961,14 @@ def fold_implied(lanes, breached):
     folded = {}
     for l, _ in breached:
         imp = l.get("implied_by")
-        if imp in by_name and imp != l["name"] and "implied_by" not in by_name[imp]:
+        # The chain test is whether the implying lane can fold ANYWHERE, not whether it spells the
+        # key: an implied_by that names no other lane folds nothing, so such a lane is a root and
+        # this one's detail has exactly one destination. Testing `"implied_by" in by_name[imp]`
+        # instead made one typo cost two things — the lane below it was raised separately, which is
+        # the two-incidents-for-one-event the fold exists to stop, and it was told so by an err
+        # asserting a chain that does not exist. `"implied_by": null` had no typo err either, so
+        # that false sentence was the only thing said about it (i-20261210-071131).
+        if imp in by_name and imp != l["name"] and not folds_somewhere(by_name[imp]):
             folded[l["name"]] = imp
         elif imp in by_name and imp != l["name"]:
             # A chain or a ring would need a rule for where the detail ends up; no lane has one, so
