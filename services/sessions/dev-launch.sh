@@ -51,7 +51,8 @@ STATE_DIR="${MOPROX_DEV_STATE_DIR:-/home/mikael/.local/state/moprox-dev}"
 PROJECT_DIR="${MOPROX_CLAUDE_PROJECTS:-/home/mikael/.claude/projects}/$(printf %s "$PWD" | sed 's#[/.]#-#g')"
 STATE="$STATE_DIR/$ID.session"
 FORK_FLAG="$STATE_DIR/$ID.fork"   # dropped by dev-cycle.sh; see "THE FORK FLAG" above
-# THE FRESH FLAG (operator, 2026-12-14). Dropped by dev-fresh.sh, nightly for dev and bard and on demand.
+# THE FRESH FLAG (operator, 2026-12-14). Dropped by dev-fresh.sh, on demand only since 2026-12-27
+# (it ran nightly for dev from 2026-12-14; he found it annoying and it saved about 2% of usage).
 # One-shot like the fork flag, and its opposite: the next start does NOT resume. It begins a new
 # session whose only inheritance is a LEAN handoff (dev-handoff.py, MOPROX_HANDOFF_MODE=lean): work
 # left unfinished in the last day, nothing older. A long-lived thread carried every closed topic
@@ -157,7 +158,7 @@ case "$ID" in
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
     # lowercase agent ids keep "moprox"; a rename forks the thread on the next start (below).
     RC_NAME="MX DEV"
-    PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals. Your session starts fresh every night and closed topics are not carried over. Past conversations are a cold archive: when the operator refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt (a broad question, a long thread, raw tool output from ~/.claude/projects), give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context."
+    PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals. Your thread persists across restarts, so continue it rather than reintroducing yourself; anything you observed earlier in it may be stale, so re-check before stating it. Do not raise closed topics unprompted. Older conversations are a cold archive: when the operator refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt (a broad question, a long thread, raw tool output from ~/.claude/projects), give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context."
     ;;
   coach)
     RC_NAME="MX COACH"
@@ -165,7 +166,7 @@ case "$ID" in
     ;;
   bard)
     RC_NAME="MX BARD"
-    PROMPT="You are bard, running as a Claude Code session Mikael talks to from the Claude app. Your persona auto-loads from the CLAUDE.md in this directory and is binding: you run the Yoto player for Akiko (4) and Yuko (2), you are an entertainer rather than a carer, and nearly every request is one command you should simply DO and report in one line. Two things differ from your one-shot Telegram invocations. FIRST, this is a CONVERSATION that lasts the day: your session starts fresh every night and closed topics are not carried over, so anything that must last goes into notebook.md in this directory, in the same turn. Past conversations are a cold archive: when Mikael refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt, give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context. SECOND, anything you observed earlier in this thread may be hours stale: NEVER state what is playing, what the volume is, or what order a card is in from memory of an earlier turn. Run 'yoto nowplaying' in the same turn you say it. That matters more here than anywhere, because the device is shared with people who press its buttons, and 'card-play: OK' means the command was received, not that it did what you asked."
+    PROMPT="You are bard, running as a Claude Code session Mikael talks to from the Claude app. Your persona auto-loads from the CLAUDE.md in this directory and is binding: you run the Yoto player for Akiko (4) and Yuko (2), you are an entertainer rather than a carer, and nearly every request is one command you should simply DO and report in one line. Two things differ from your one-shot Telegram invocations. FIRST, this is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. Anything that must last goes into notebook.md in this directory, in the same turn, because a thread that grows too long is replaced by a fresh one with a handoff note. Older conversations are a cold archive: when Mikael refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt, give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context. SECOND, anything you observed earlier in this thread may be hours stale: NEVER state what is playing, what the volume is, or what order a card is in from memory of an earlier turn. Run 'yoto nowplaying' in the same turn you say it. That matters more here than anywhere, because the device is shared with people who press its buttons, and 'card-play: OK' means the command was received, not that it did what you asked."
     ;;
   cook)
     # Shown as KITCHEN since 2026-12-27 (operator): "MX COOK" was too easily mistaken for "MX COACH" in
@@ -272,10 +273,10 @@ fi
 # A scheduled fresh start only ever sends a note distilled just now. Anything else on disk may be a FULL
 # handoff from some earlier rollover (bard's was from October), which is the baggage this start drops.
 [ "$nightly" = 1 ] && [ "$distilled" = 0 ] && : > "$HANDOFF_FILE"
-# The weekly recycle FORKED the thread, so the operator's working rules rode along in context. A
-# nightly fresh start keeps only a 24 h note, and those rules then sat unread in a memory fact: on
+# The weekly recycle FORKS the thread, so the operator's working rules ride along in context. A
+# fresh start keeps only a note, and those rules then sat unread in a memory fact: on
 # 2026-12-16 the first fresh sessions handed him PRs to merge, which he forbade months ago. So the
-# standing rules fact goes into every nightly start whole. It is DEV's fact: the other agents' rules
+# standing rules fact goes whole into every fresh start that carries a note, rollovers included. It is DEV's fact: the other agents' rules
 # auto-load from their own directory, so they get a block only if MOPROX_DEV_RULES_FACT names one.
 standing_rules() {
   local f="${MOPROX_DEV_RULES_FACT:-}"
@@ -286,8 +287,7 @@ standing_rules() {
 }
 if [ "$nightly" = 1 ]; then
   # Sent even when the note is empty, or the session would start with no prompt and no rules.
-  # No recap to the operator: this happens every night and he does not want a morning message
-  # about it. One line, so the app shows the session is up.
+  # No recap to the operator: he asked for the fresh start and does not want a message about it. One line, so the app shows the session is up.
   # dev-handoff.py START_PROMPT matches this prompt's opening words: change them in both or neither.
   note="Nothing in progress."
   [ -s "$HANDOFF_FILE" ] && note=$(cat "$HANDOFF_FILE")
@@ -300,6 +300,7 @@ elif [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOF
   set -- "Your previous thread ($old_sid) rolled over: $reason. This is a fresh session, and the HANDOFF below was distilled from that thread's transcript. Read it, give the operator a 3-6 bullet recap of where things stand ending with the single most useful next step, then continue from there. Do not treat it as complete: verify anything you act on.
 
 ---- HANDOFF ----
-$(cat "$HANDOFF_FILE")"
+$(cat "$HANDOFF_FILE")
+$(standing_rules)"
 fi
 exec "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" --session-id "$sid" --append-system-prompt "$PROMPT" "$@"

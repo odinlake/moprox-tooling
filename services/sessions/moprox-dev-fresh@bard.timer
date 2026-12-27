@@ -1,9 +1,0 @@
-[Unit]
-Description=Nightly fresh start of MX BARD (03:40, retried 04:40 and 05:40 if it was busy)
-
-[Timer]
-OnCalendar=*-*-* 03,04,05:40:00
-Persistent=false
-
-[Install]
-WantedBy=timers.target

@@ -1,5 +1,5 @@
 [Unit]
-Description=Nightly fresh start of moprox session %i (lean handoff, closed topics dropped)
+Description=On-demand fresh start of moprox session %i (lean handoff, closed topics dropped)
 After=network-online.target
 
 [Service]

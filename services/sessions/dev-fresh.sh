@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # moprox-dev-fresh <id> [--now] -- restart a standing session FRESH, with a lean handoff.
 #
-# Drops the one-shot <id>.fresh flag that dev-launch.sh consumes and restarts the unit. Run nightly
-# for dev and bard by moprox-dev-fresh@<id>.timer (operator, 2026-12-14: closed topics must not ride
-# along in context), and by hand, or by the session itself when he asks for a fresh start:
+# Drops the one-shot <id>.fresh flag that dev-launch.sh consumes and restarts the unit. ON DEMAND
+# ONLY since 2026-12-27: the nightly timers (dev from 2026-12-14, bard for one day) are gone, by the
+# operator's decision; every session is recycled weekly by dev-cycle.sh instead. Run by hand, or by the session itself when he asks for a fresh start:
 #     sudo /usr/local/bin/moprox-dev-fresh dev --now
 #
 # NEVER MID-CONVERSATION. Without --now it does nothing if the newest user/assistant row in the
