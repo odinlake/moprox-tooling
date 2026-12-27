@@ -50,12 +50,20 @@ Do not invent anything not in the transcript. If the transcript is empty or unre
 # launcher's start prompt, which quotes the note, fell inside the 24 h window by seconds: one skipped
 # night and they were gone (i-20261226-062335).
 LEAN = os.environ.get("MOPROX_HANDOFF_MODE") == "lean"
+AGENT = os.environ.get("MOPROX_HANDOFF_AGENT") or "dev"     # set by dev-launch.sh: whose note this is
 LEAN_HOURS = float(os.environ.get("MOPROX_HANDOFF_LEAN_HOURS", "24"))
 CARRY_DAYS = 5                                       # an item older than this is dropped
 LEAN_HEADING = "## Unfinished from the last day"     # how a lean note is told from a full handoff
 START_PROMPT = "This is a scheduled fresh start of your session"     # dev-launch.sh, nightly start
 
-ASK_LEAN = """You are writing a SHORT handoff for yourself. You are a long-running Claude Code dev
+# Only the dev session opens pull requests; another agent's note must not talk about them.
+ASK_LEAN_PRS = """An open pull request of yours is never "waiting on the operator to merge": the operator's standing
+rule is that you merge and deploy your own finished work yourself, without asking. List such a PR as
+YOUR next step ("merge and deploy PR #N"); only steps that truly need his hands (running a command
+on a box you cannot reach, a decision, a device) are his.
+"""
+
+ASK_LEAN = """You are writing a SHORT handoff for yourself. You are a long-running Claude Code
 session that is restarted fresh every night on purpose, so that closed topics stop riding along in
 context. Below is ONLY the last day's conversation (operator turns and your own replies; tool output
 omitted), followed by the PREVIOUS NOTE from the last such restart if there is one. Do NOT use any
@@ -65,11 +73,7 @@ tools: answer from the text below alone. Markdown, terse, no em dashes.
 Only work the operator asked for that is NOT finished, or that you said you would check later, each
 with the concrete identifiers needed to pick it up (paths, PR numbers, unit names, dates). If
 everything was finished, write "Nothing in progress." and stop there for this section.
-An open pull request of yours is never "waiting on the operator to merge": the operator's standing
-rule is that you merge and deploy your own finished work yourself, without asking. List such a PR as
-YOUR next step ("merge and deploy PR #N"); only steps that truly need his hands (running a command
-on a box you cannot reach, a decision, a device) are his.
-## Carried over
+""" + (ASK_LEAN_PRS if AGENT == "dev" else "") + """## Carried over
 Items from the PREVIOUS NOTE (any section of it) that the transcript does not take up again. Carry an
 item ONLY if it is YOUR OWN next step and the transcript does not show it finished, withdrawn or
 replaced. A problem you noted that may come back, or whose cause is unknown, counts as your own step

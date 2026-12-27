@@ -31,7 +31,7 @@ install -m 0755 services/sessions/dev-launch.sh           /usr/local/bin/moprox-
 install -m 0755 services/sessions/dev-handoff.py          /usr/local/bin/moprox-dev-handoff
 install -m 0755 services/sessions/dev-cycle.sh           /usr/local/bin/moprox-dev-cycle
 install -m 0755 services/sessions/dev-fresh.sh           /usr/local/bin/moprox-dev-fresh
-cp services/sessions/moprox-dev@.service services/sessions/moprox-dev-cycle@* \
+cp services/sessions/moprox-dev@.service services/sessions/moprox-dev-cycle@* services/sessions/moprox-dev-fresh@* \
    services/sessions/moprox-creds-warn.* /etc/systemd/system/
 systemctl daemon-reload
 mkdir -p /etc/systemd/system/moprox-dev@coach.service.d
@@ -48,8 +48,8 @@ install -m644 services/sessions/moprox-dev@secretary.conf \
 systemctl daemon-reload
 systemctl enable --now moprox-dev@dev moprox-dev@coach moprox-dev@bard moprox-dev@cook \
   moprox-dev@secretary
-systemctl enable --now moprox-dev-fresh@dev.timer moprox-dev-cycle@cook.timer \
-  moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer moprox-dev-cycle@secretary.timer
+systemctl enable --now moprox-dev-fresh@dev.timer moprox-dev-fresh@bard.timer \
+  moprox-dev-cycle@cook.timer moprox-dev-cycle@coach.timer moprox-dev-cycle@secretary.timer
 systemctl enable --now moprox-creds-warn.timer
 ```
 They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD**, **MX KITCHEN** and **MX SECRETARY**.
@@ -92,9 +92,9 @@ The flag is consumed whether or not the launch succeeds, so a crash loop can't s
 | weekly `moprox-dev-cycle` | `--fork-session` | kept | **rotated** |
 | pointer cleared / cap tripped | `--session-id <new>` | dropped | new |
 
-**Nightly fresh start (dev only, since 2026-12-14; other standing sessions to follow).**
+**Nightly fresh start (dev since 2026-12-14, bard since 2026-12-27; cook, secretary and coach may follow).**
 `moprox-dev-fresh@dev.timer` (03:30, retried 04:30 and 05:30 if the session was active in the last
-20 minutes) runs `/usr/local/bin/moprox-dev-fresh dev`, which drops a one-shot `dev.fresh` flag and
+20 minutes; bard's runs ten minutes later, at :40, so two registrations never rotate together) runs `/usr/local/bin/moprox-dev-fresh dev`, which drops a one-shot `dev.fresh` flag and
 restarts the unit. The launcher then starts a NEW session with a lean handoff
 (`MOPROX_HANDOFF_MODE=lean`: unfinished work from the last 24 h, compaction summaries excluded, at
 most 25 lines) and no recap to the operator. The session's own unfinished steps are also carried from
@@ -102,8 +102,9 @@ the previous lean note (`<id>.handoff.md`), each marked `(since <date>)`, for at
 skipped night loses nothing; items that only wait on the operator are not carried. Why: a thread that only ever resumed, forked and
 compacted carried every closed topic forward, which cost context on every step and pulled answers
 off topic. Nothing is lost: the old transcript stays on disk and in the thread archive. A fresh
-start is a new registration, so dev no longer needs the weekly `moprox-dev-cycle@dev.timer`
-(disabled). On demand: `sudo /usr/local/bin/moprox-dev-fresh dev --now`.
+start is a new registration, so dev and bard need no weekly `moprox-dev-cycle` timer (dev's is
+disabled, bard's removed); `moprox-dev-fresh` archives the PTY log once a week in its place. Only dev is
+also handed its standing rules fact: the others' rules auto-load from their own directory. On demand: `sudo /usr/local/bin/moprox-dev-fresh dev --now`.
 "Active" means the newest `user`/`assistant` row in the transcript is under 20 minutes old, and
 "nothing said since the last fresh start" means no such row later than 15 minutes after the
 `dev.fresh-done` stamp (the handoff's own opening turn lands inside that window). Not the file's
@@ -221,8 +222,8 @@ Human check any time: `moprox-creds-check --status`.
   sessions to diagnose — each dead one re-clogs the account's registration pool.
 
 ## Weekly recycle (zombie-bridge prevention)
-`moprox-dev-cycle@{dev,cook,secretary,coach,bard}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
-<id>`, one weekday each at 03:00 ±10m (dev=Tue, cook=Wed, secretary=Thu, coach=Fri, bard=Sat). Staggered so **only one session
+`moprox-dev-cycle@{cook,secretary,coach}.timer` → `moprox-dev-cycle@.service` → `/usr/local/bin/moprox-dev-cycle
+<id>`, one weekday each at 03:00 ±10m (cook=Wed, secretary=Thu, coach=Fri; dev and bard start fresh nightly instead, see above). Staggered so **only one session
 recycles at a time**. Each run now also drops the `.fork` flag, so it
 rotates the bridge registration **without** costing the thread; it is no longer a weekly context reset.
 Each run archives the session's PTY log dated (keeps ~2 weeks) then restarts the instance, so a

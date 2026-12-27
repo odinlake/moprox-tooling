@@ -47,10 +47,11 @@ STATE_DIR="${MOPROX_DEV_STATE_DIR:-/home/mikael/.local/state/moprox-dev}"
 # the coach dir is "-home-mikael-projects-private-data-agents-coach". Getting this wrong would not
 # fail loudly: the size/age checks below would find no transcript and every start would be "fresh",
 # silently dropping the thread this whole script exists to keep.
-PROJECT_DIR="/home/mikael/.claude/projects/$(printf %s "$PWD" | sed 's#[/.]#-#g')"
+# The projects root is overridable for the tests, by the same variable dev-fresh.sh reads.
+PROJECT_DIR="${MOPROX_CLAUDE_PROJECTS:-/home/mikael/.claude/projects}/$(printf %s "$PWD" | sed 's#[/.]#-#g')"
 STATE="$STATE_DIR/$ID.session"
 FORK_FLAG="$STATE_DIR/$ID.fork"   # dropped by dev-cycle.sh; see "THE FORK FLAG" above
-# THE FRESH FLAG (operator, 2026-12-14). Dropped by dev-fresh.sh, nightly for dev and on demand.
+# THE FRESH FLAG (operator, 2026-12-14). Dropped by dev-fresh.sh, nightly for dev and bard and on demand.
 # One-shot like the fork flag, and its opposite: the next start does NOT resume. It begins a new
 # session whose only inheritance is a LEAN handoff (dev-handoff.py, MOPROX_HANDOFF_MODE=lean): work
 # left unfinished in the last day, nothing older. A long-lived thread carried every closed topic
@@ -164,7 +165,7 @@ case "$ID" in
     ;;
   bard)
     RC_NAME="MX BARD"
-    PROMPT="You are bard, running as a Claude Code session Mikael talks to from the Claude app. Your persona auto-loads from the CLAUDE.md in this directory and is binding: you run the Yoto player for Akiko (4) and Yuko (2), you are an entertainer rather than a carer, and nearly every request is one command you should simply DO and report in one line. Two things differ from your one-shot Telegram invocations. FIRST, this is a CONVERSATION and it persists across restarts, so continue it rather than reintroducing yourself. SECOND, because you persist, anything you observed earlier in this thread may be hours stale: NEVER state what is playing, what the volume is, or what order a card is in from memory of an earlier turn. Run 'yoto nowplaying' in the same turn you say it. That matters more here than anywhere, because the device is shared with people who press its buttons, and 'card-play: OK' means the command was received, not that it did what you asked."
+    PROMPT="You are bard, running as a Claude Code session Mikael talks to from the Claude app. Your persona auto-loads from the CLAUDE.md in this directory and is binding: you run the Yoto player for Akiko (4) and Yuko (2), you are an entertainer rather than a carer, and nearly every request is one command you should simply DO and report in one line. Two things differ from your one-shot Telegram invocations. FIRST, this is a CONVERSATION that lasts the day: your session starts fresh every night and closed topics are not carried over, so anything that must last goes into notebook.md in this directory, in the same turn. Past conversations are a cold archive: when Mikael refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt, give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context. SECOND, anything you observed earlier in this thread may be hours stale: NEVER state what is playing, what the volume is, or what order a card is in from memory of an earlier turn. Run 'yoto nowplaying' in the same turn you say it. That matters more here than anywhere, because the device is shared with people who press its buttons, and 'card-play: OK' means the command was received, not that it did what you asked."
     ;;
   cook)
     # Shown as KITCHEN since 2026-12-27 (operator): "MX COOK" was too easily mistaken for "MX COACH" in
@@ -252,42 +253,53 @@ say "fresh session $sid ($reason)"
 printf '%s\n' "$sid" > "$STATE"
 printf '%s\n' "$RC_NAME" > "$RCNAME_STAMP"
 set --
+distilled=0
 if [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOFF_BIN" ]; then
   # Same stamp as the resume recap: a crash loop must not pay for a summariser run every few seconds.
   if [ -z "$(find "$SUMMARY_STAMP" -newermt "-$SUMMARY_MIN_GAP seconds" -print -quit 2>/dev/null)" ]; then
     touch "$SUMMARY_STAMP"
     say "distilling the rolled-over transcript ($old_sid) into $HANDOFF_FILE"
     mode=full; [ "$nightly" = 1 ] && mode=lean
-    CLAUDE_BIN="$CLAUDE" MOPROX_HANDOFF_MODE="$mode" "$HANDOFF_BIN" "$old_tx" "$HANDOFF_FILE" || say "handoff distiller failed; starting without one"
+    if CLAUDE_BIN="$CLAUDE" MOPROX_HANDOFF_MODE="$mode" MOPROX_HANDOFF_AGENT="$ID" "$HANDOFF_BIN" "$old_tx" "$HANDOFF_FILE"; then
+      distilled=1
+    else
+      say "handoff distiller failed; starting without one"
+    fi
   else
     say "reusing the existing handoff (a recap or handoff was issued less than $SUMMARY_MIN_GAP s ago)"
-    # ...except on a scheduled fresh start: the file on disk is then a FULL handoff from some earlier
-    # rollover, which is precisely the baggage this start exists to drop. Start with none.
-    [ "$nightly" = 1 ] && : > "$HANDOFF_FILE"
   fi
-  # The weekly recycle FORKED the thread, so the operator's working rules rode along in context. A
-  # nightly fresh start keeps only a 24 h note, and those rules then sat unread in a memory fact: on
-  # 2026-12-16 the first fresh sessions handed him PRs to merge, which he forbade months ago. So the
-  # standing rules fact goes into every fresh start whole.
-  standing_rules() {
-    local f="${MOPROX_DEV_RULES_FACT:-/home/mikael/projects/moprox-memory/dev-working-preferences.md}"
-    [ -s "$f" ] || return 0
-    printf '\n---- STANDING RULES (operator, always apply) ----\n'
-    awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' "$f"
-  }
-  if [ -s "$HANDOFF_FILE" ] && [ "$nightly" = 1 ]; then
-    # No recap to the operator: this happens every night and he does not want a morning message
-    # about it. One line, so the app shows the session is up.
-    set -- "This is a scheduled fresh start of your session (previous thread $old_sid). It is deliberate: closed topics are not carried over. The note below lists ONLY work left unfinished in the last day; it is not a to-do list of older items and you must not go looking for more. Reply with exactly one short line saying the session is fresh and how many unfinished items it carries, run no tools, and wait for the operator. If he later refers to something that is not in your context, look it up (topics, then thread-search) rather than asking him to repeat it.
+fi
+# A scheduled fresh start only ever sends a note distilled just now. Anything else on disk may be a FULL
+# handoff from some earlier rollover (bard's was from October), which is the baggage this start drops.
+[ "$nightly" = 1 ] && [ "$distilled" = 0 ] && : > "$HANDOFF_FILE"
+# The weekly recycle FORKED the thread, so the operator's working rules rode along in context. A
+# nightly fresh start keeps only a 24 h note, and those rules then sat unread in a memory fact: on
+# 2026-12-16 the first fresh sessions handed him PRs to merge, which he forbade months ago. So the
+# standing rules fact goes into every nightly start whole. It is DEV's fact: the other agents' rules
+# auto-load from their own directory, so they get a block only if MOPROX_DEV_RULES_FACT names one.
+standing_rules() {
+  local f="${MOPROX_DEV_RULES_FACT:-}"
+  [ -z "$f" ] && [ "$ID" = dev ] && f=/home/mikael/projects/moprox-memory/dev-working-preferences.md
+  [ -n "$f" ] && [ -s "$f" ] || return 0
+  printf '\n---- STANDING RULES (operator, always apply) ----\n'
+  awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' "$f"
+}
+if [ "$nightly" = 1 ]; then
+  # Sent even when the note is empty, or the session would start with no prompt and no rules.
+  # No recap to the operator: this happens every night and he does not want a morning message
+  # about it. One line, so the app shows the session is up.
+  # dev-handoff.py START_PROMPT matches this prompt's opening words: change them in both or neither.
+  note="Nothing in progress."
+  [ -s "$HANDOFF_FILE" ] && note=$(cat "$HANDOFF_FILE")
+  set -- "This is a scheduled fresh start of your session (previous thread $old_sid). It is deliberate: closed topics are not carried over. The note below lists only work left unfinished in the last day, plus your own open steps carried from the previous note; it is not a to-do list of older items and you must not go looking for more. Reply with exactly one short line saying the session is fresh and how many unfinished items it carries, run no tools, and wait for the operator. If he later refers to something that is not in your context, look it up (topics, then thread-search) rather than asking him to repeat it.
 
 ---- UNFINISHED FROM THE LAST DAY ----
-$(cat "$HANDOFF_FILE")
+$note
 $(standing_rules)"
-  elif [ -s "$HANDOFF_FILE" ]; then
-    set -- "Your previous thread ($old_sid) rolled over: $reason. This is a fresh session, and the HANDOFF below was distilled from that thread's transcript. Read it, give the operator a 3-6 bullet recap of where things stand ending with the single most useful next step, then continue from there. Do not treat it as complete: verify anything you act on.
+elif [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOFF_BIN" ] && [ -s "$HANDOFF_FILE" ]; then
+  set -- "Your previous thread ($old_sid) rolled over: $reason. This is a fresh session, and the HANDOFF below was distilled from that thread's transcript. Read it, give the operator a 3-6 bullet recap of where things stand ending with the single most useful next step, then continue from there. Do not treat it as complete: verify anything you act on.
 
 ---- HANDOFF ----
 $(cat "$HANDOFF_FILE")"
-  fi
 fi
 exec "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" --session-id "$sid" --append-system-prompt "$PROMPT" "$@"

@@ -130,6 +130,38 @@ else
   echo "SKIP  resume case: no transcript in $COACH_PROJ"
 fi
 
+# The nightly start (fresh flag), per agent, on a made-up transcript in a temp projects root.
+nsid=22222222-3333-4444-5555-666666666666
+nightly() {   # nightly <id> <cwd> <handoff stub body> [recap]; "recap" = one was issued just now
+  rm -rf "$tmp/state" "$tmp/projects"
+  local p="$tmp/projects/$(printf %s "$2" | sed 's#[/.]#-#g')"
+  mkdir -p "$tmp/state" "$p"; echo '{}' > "$p/$nsid.jsonl"
+  echo "$nsid" > "$tmp/state/$1.session"; touch "$tmp/state/$1.fresh"
+  echo 'STALE FULL HANDOFF' > "$tmp/state/$1.handoff.md"
+  [ "${4:-}" = recap ] && touch "$tmp/state/$1.recap"
+  printf '#!/bin/sh\n%s\n' "$3" > "$tmp/handoff"; chmod +x "$tmp/handoff"
+  MOPROX_CLAUDE_PROJECTS="$tmp/projects" MOPROX_DEV_HANDOFF_BIN="$tmp/handoff" run "$1" "$2" >/dev/null
+}
+has() { argv | grep -q -- "$1" && echo 1 || echo 0; }
+hasnt() { argv | grep -q -- "$1" && echo 0 || echo 1; }
+BARD=/home/mikael/projects/private-data/agents/bard
+nightly bard "$BARD" 'echo "NOTE for $MOPROX_HANDOFF_AGENT $MOPROX_HANDOFF_MODE" > "$2"'
+ok "$(has 'scheduled fresh start')" "bard nightly: gets the nightly prompt"
+ok "$(has 'NOTE for bard lean')" "...with its own lean note"
+ok "$(hasnt 'STANDING RULES')" "...and not dev's standing rules"
+nightly dev /home/mikael 'echo "NOTE for $MOPROX_HANDOFF_AGENT" > "$2"'
+ok "$(has 'NOTE for dev')" "dev nightly: gets its note"
+ok "$(has 'STANDING RULES')" "...and still its standing rules"
+nightly dev /home/mikael 'echo unused > "$2"' recap
+ok "$(has 'scheduled fresh start')" "nightly just after a recap: the prompt is still sent"
+ok "$(has 'Nothing in progress.')" "...saying nothing is in progress"
+ok "$(has 'STANDING RULES')" "...with dev's rules"
+ok "$(hasnt 'STALE FULL HANDOFF')" "...and without the stale file"
+nightly bard "$BARD" 'exit 1'
+ok "$(has 'Nothing in progress.')" "nightly with a failed distiller: the prompt is still sent"
+ok "$(hasnt 'STALE FULL HANDOFF')" "...and without the stale file"
+rm -rf "$tmp/state"
+
 # The project dir is derived, and a wrong one is silent: it just looks like "no transcript".
 slug() { ( cd "$1" && printf %s "$PWD" | sed 's#[/.]#-#g' ); }
 ok "$([ "$(slug /home/mikael)" = '-home-mikael' ] && echo 1 || echo 0)" "slug: /home/mikael"

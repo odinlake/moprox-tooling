@@ -91,6 +91,18 @@ class T(unittest.TestCase):
         self.assertIn("USER: hello", self.main(fail=True))
         self.assertIn("check the crawl", dh.previous_note(self.dst)[0])
 
+    def test_pull_request_rule_is_for_dev_only(self):
+        for agent, there in ((None, True), ("dev", True), ("bard", False)):
+            env = {"MOPROX_HANDOFF_AGENT": agent} if agent else {}
+            with mock.patch.dict(os.environ, env):
+                if not agent:
+                    os.environ.pop("MOPROX_HANDOFF_AGENT", None)
+                m = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(m)
+            self.assertEqual(there, "open pull request" in m.ASK_LEAN, agent)
+            self.assertIn("for this section.\n" + ("An open" if there else "## Carried over"), m.ASK_LEAN)
+            self.assertIn(m.LEAN_HEADING, m.ASK_LEAN)
+
     def test_full_mode_ignores_the_file(self):
         self.rows(START, "hello")
         self.note(LEAN_NOTE)

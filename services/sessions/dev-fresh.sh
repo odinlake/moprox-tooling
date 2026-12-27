@@ -2,8 +2,8 @@
 # moprox-dev-fresh <id> [--now] -- restart a standing session FRESH, with a lean handoff.
 #
 # Drops the one-shot <id>.fresh flag that dev-launch.sh consumes and restarts the unit. Run nightly
-# for dev by moprox-dev-fresh@dev.timer (operator, 2026-12-14: closed topics must not ride along in
-# context), and by hand, or by the session itself when he asks for a fresh start:
+# for dev and bard by moprox-dev-fresh@<id>.timer (operator, 2026-12-14: closed topics must not ride
+# along in context), and by hand, or by the session itself when he asks for a fresh start:
 #     sudo /usr/local/bin/moprox-dev-fresh dev --now
 #
 # NEVER MID-CONVERSATION. Without --now it does nothing if the newest user/assistant row in the
@@ -19,7 +19,8 @@
 # conversation either, so only `user` and `assistant` rows count.
 #
 # This also does the weekly recycle's job (rotating the remote-control registration: a fresh start
-# is a new session id), so an instance on this timer needs no moprox-dev-cycle timer.
+# is a new session id) and archives the PTY log once a week, so an instance on this timer needs no
+# moprox-dev-cycle timer.
 set -euo pipefail
 i="${1:?usage: moprox-dev-fresh <dev|coach|bard|cook|secretary> [--now]}"
 now="${2:-}"
@@ -74,6 +75,13 @@ PY
       say "nothing said since the last fresh start"; exit 0
     fi
   fi
+fi
+# `script` truncates the PTY log on every start. Keep a dated copy as dev-cycle.sh does, at most one a
+# week, and the two newest. Never a reason not to restart, but a failed copy is reported.
+L="$S/$i.log"
+if [ -s "$L" ] && [ -z "$(find "$S" -maxdepth 1 -name "$i.log.[0-9]*" -newermt '-6 days' -print -quit)" ]; then
+  cp -f "$L" "$L.$(date +%Y%m%d)" || echo "<4>$(say "could not archive $L")"
+  { ls -1t "$L".[0-9]* 2>/dev/null || true; } | tail -n +3 | xargs -r rm -f
 fi
 touch "$S/$i.fresh" "$STAMP"
 chown mikael:mikael "$S/$i.fresh" "$STAMP" 2>/dev/null || true

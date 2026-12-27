@@ -87,5 +87,21 @@ msg user $((now-36000)) > "$tx"
 out=$(run)
 ok "$(refused)" "stamp under 6 h -> refuses ($out)"
 
+# 8. The PTY log: archived when no copy is newer than 6 days, two copies kept; otherwise left alone.
+reset
+msg user $((now-36000)) > "$tx"
+echo pty > "$tmp/state/dev.log"
+for d in 8 15 22; do f="$tmp/state/dev.log.$(date -d "-$d days" +%Y%m%d)"; echo x > "$f"; touch -d "-$d days" "$f"; done
+out=$(run)
+copies() { ls "$tmp/state" | grep -c '^dev\.log\.'; }
+ok "$([ "$(cat "$tmp/state/dev.log.$(date +%Y%m%d)" 2>/dev/null)" = pty ] && echo 1 || echo 0)" "last copy 8 days old -> log archived"
+ok "$([ "$(copies)" = 2 ] && echo 1 || echo 0)" "...keeping two copies"
+ok "$(restarted)" "...and restarts"
+reset
+rm -f "$tmp/state"/dev.log.*; echo x > "$tmp/state/dev.log.20200101"; touch -d '-2 days' "$tmp/state/dev.log.20200101"
+out=$(run)
+ok "$([ "$(copies)" = 1 ] && echo 1 || echo 0)" "last copy 2 days old -> no new one"
+ok "$(restarted)" "...and restarts"
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
