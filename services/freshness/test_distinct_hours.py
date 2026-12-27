@@ -97,8 +97,15 @@ with tempfile.TemporaryDirectory() as d:
     got = run(lane(tmp, require={"field": "app", "equals": "x"})) or ""
     case("require applies to the floor", got.startswith("rows in only 1 distinct"), True)
 
-    # --- a malformed floor is a config error, not an ok.
-    for bad in ("3", 0, True):
+    # --- a floor of 2 is the weakest one that still catches the burst the key exists for.
+    write(tmp, [now - 2 * H, now - 2 * H + 4])
+    got = run(lane(tmp, min_distinct_hours=2)) or ""
+    case("floor 2 catches the burst", got.startswith("rows in only 1 distinct"), True)
+
+    # --- a malformed floor is a config error, not an ok. 1 is malformed: this function is only
+    # reached with a row inside max_age_h, so `have` >= 1 always and a floor of 1 never breaches --
+    # it reads as a configured burst guard and is exactly the burst above returning ok.
+    for bad in ("3", 0, True, 1):
         try:
             run(lane(tmp, min_distinct_hours=bad))
             case(f"bad floor {bad!r} raises", "returned", "ValueError")

@@ -327,11 +327,22 @@ def check_jsonl_newest(lane, skips):
     key `min_distinct_hours` (int) is the answer: rows passing `require` must fall in at least that
     many distinct UTC clock hours of the trailing `max_age_h`, or the lane is stale. Absent, the
     verdict is exactly the newest-age one above.
+
+    A floor of 1 is refused rather than admitted as a weak setting. The floor is only consulted
+    below, after a row has been found whose age is inside `max_age_h` — that row is itself in the
+    window, so `have` is never 0 and a floor of 1 can never be undercut. It is the silent-forever
+    class `min_fraction`/`max_fraction` refuse for, and it is worse than absence rather than equal
+    to it: behaviourally identical to omitting the key, while reading in lanes.json as a burst guard
+    that IS configured, and one character from the 3 both live lanes carry. Driven over the
+    2026-11-14 burst (2 rows 4 s apart) it returns ok where 2 and 3 both breach, and over 3000
+    random in-window corpora it breached 0. A floor ABOVE what the window can hold stays legal: it
+    breaches on every run and the text names both numbers, so it is loud and self-diagnosing where
+    this one is neither.
     """
     floor = lane.get("min_distinct_hours")
-    if floor is not None and (isinstance(floor, bool) or not isinstance(floor, int) or floor < 1):
-        raise ValueError(f"min_distinct_hours must be a positive int, got {floor!r} — the lane is "
-                         f"NOT being evaluated")
+    if floor is not None and (isinstance(floor, bool) or not isinstance(floor, int) or floor < 2):
+        raise ValueError(f"min_distinct_hours must be an int >= 2 (1 can never be undercut), got "
+                         f"{floor!r} — the lane is NOT being evaluated")
     paths = expand(lane["glob"])
     if not paths:
         return f"no files match {lane['glob']}"
