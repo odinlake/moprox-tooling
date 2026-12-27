@@ -17,6 +17,8 @@ external service, no per-write LLM pass).
   detection → `CONFLICTS.md`, and a `CHANGES.md` activity feed.
 - **`steward.sh`** (timer, daily, bounded `claude -p`, self-skips when idle) does the *semantic* work
   the script can't: merge flagged conflicts, roll up related facts, demote stale, write `DIGEST.md`.
+  What needs someone else's action it files on the issue board, to the planner queue only
+  (`by=steward`, at most two per pass, after checking open and recently closed issues; `mcp.json`).
 
 ## The four design choices worth knowing (from the 2026 best-practice review)
 1. **Bound the HOT set, not total memory.** `MEMORY.md` is the index of the `high` tier and nothing

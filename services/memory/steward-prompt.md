@@ -24,11 +24,32 @@ Do, in order:
    this period (from `CHANGES.md`), what you merged/resolved/demoted, and anything that looks like it
    needs the operator's attention. Keep it under ~25 lines.
 
+   **Nobody reads the digest unprompted; the issue board is what gets acted on.** So every bullet
+   under "Needs the operator", and every line that asks another agent to do something, must end with
+   an issue id. Before writing them, look at what the board already has:
+   - open: `list_issues(status="open")` (page with `offset` if `count` is above what came back);
+   - closed in the last 30 days, titles only (`list_issues` returns 30, which is about a week):
+
+         curl -sf 'http://logview.lan:8016/api/issues?status=closed&limit=500' | jq -r --arg d "$(date -u -d '30 days ago' +%F)" '.issues[] | select(.updated >= $d) | "\(.id) \(.updated[:10]) \(.title)"'
+
+   Then, for each item:
+   - An open issue covers it: cite that id. Do not file again.
+   - An issue closed in the last 30 days covers it: the planner has already decided. Drop the
+     bullet, unless the fact it rests on changed after the close (`get_issue(id)` has the reason).
+   - Otherwise file it and cite the new id: `file_issue(owner="planner", by="steward", title=<the
+     thing that must happen, one line>, body=<the slug of the fact it comes from, the date or
+     deadline, what is known, what you did not check>)`.
+
+   File at most two new issues per pass, nearest deadline first, and say in the digest what you left
+   unfiled. The owner is always `planner`, never `operator` or `dev`. Only file what a fact in the
+   memory supports, and never your own work (conflicts, roll-ups, demotions). If either lookup
+   fails, file nothing and say so in the digest: a missed day is cheaper than a duplicate.
+
 **Work in priority order, and do not try to finish everything.** Conflicts first, then merges, then
 demotions, then the digest. You have a bounded number of turns; a pass that does the three most
 valuable things and stops cleanly is a SUCCESS, and one that dies partway through trying to do
 everything leaves the digest stale and the unit failed. If you run short, do the digest anyway — it
 is the part a human reads — and name what you left undone so the next pass starts there.
 
-Make only the edits above. Do not touch MEMORY.md / CHANGES.md (the reconciler
+Make only the edits above, and file only as step 4 says. Do not touch MEMORY.md / CHANGES.md (the reconciler
 rebuilds them). When done, stop — output a one-line summary of what you changed.
