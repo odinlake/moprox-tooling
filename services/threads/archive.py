@@ -28,10 +28,17 @@ def text_of(content):
 def flatten(path):
     """Return (meta, lines[]) for one transcript, or None if it has no real turns."""
     title = None; cwd = ""; branch = ""; tss = []; nu = na = 0; out = []
+    # Per FILE, with the file's own line count as the denominator: a run-wide skip() bucket with no
+    # total can never reach the err branch, so a transcript whose EVERY line is unparseable reported
+    # at warning, in text a stray line anywhere in the run produces too — and flatten() then returns
+    # None, so no .md is written and the thread is absent from the durable archive for good once
+    # Claude Code prunes the source. Same shape as topics.py days_of(), on the same input.
+    skips = errlog.Skips("archive.py: json lines of %s" % os.path.basename(path)); n = 0
     for ln in open(path, errors="ignore"):
+        n += 1
         try: d = json.loads(ln)
         except Exception as _e:
-            errlog.skip("archive.py: json line", _e)
+            skips.add(_e)
             continue
         t = d.get("type")
         if t == "ai-title" and not title:
@@ -60,6 +67,7 @@ def flatten(path):
                     hint = inp.get("command") or inp.get("file_path") or inp.get("query") or inp.get("prompt") or inp.get("path") or ""
                     hint = str(hint).replace("\n", " ")[:140]
                     out.append(f"    · {name}: {hint}")
+    skips.report(total=n)            # before the early return: an all-unusable file must still speak
     if nu == 0 and na == 0: return None
     meta = {"title": (title or "untitled").strip()[:120], "cwd": cwd, "branch": branch,
             "start": min(tss)[:10] if tss else "", "end": max(tss)[:10] if tss else "",
@@ -72,13 +80,14 @@ def main():
     except Exception: manifest = {}
     index = []
     archived = changed = 0
-    for path in sorted(glob.glob(os.path.join(PROJECTS, "*", "*.jsonl"))):
+    paths = sorted(glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")))
+    for path in paths:
         proj = os.path.basename(os.path.dirname(path))
         sess = os.path.splitext(os.path.basename(path))[0]
         key = f"{proj}/{sess}"
         try: st = os.stat(path)
         except OSError as _e:
-            errlog.skip("archive.py: stat", _e)
+            errlog.skip("archive.py: stat", _e, total=len(paths))   # total=: losing EVERY path is err
             continue
         sig = [int(st.st_mtime), st.st_size]
         dst = os.path.join(OUT, proj, sess + ".md")
