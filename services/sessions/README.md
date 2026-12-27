@@ -12,7 +12,7 @@ Five instances (the three dev sessions `one` `two` `three` were consolidated int
 |---|---|---|---|
 | `dev` | MX DEV | `/home/mikael` | the general dev session, on the shared memory ([`../memory/`](../memory/)) |
 | `coach` | MX COACH | `private-data/agents/coach` | odinlake-ai-coach, on Mikael's health and training |
-| `cook` | MX COOK | `private-data/agents/cook` | household food: recipes the children will eat, ingredient tallies, the shopping list |
+| `cook` | MX KITCHEN | `private-data/agents/cook` | household food: recipes the children will eat, ingredient tallies, the shopping list |
 | `secretary` | MX SECRETARY | `private-data/agents/secretary` | people (the registry, `people.md`), appointments (Google Calendar), expenditures |
 | `bard` | MX BARD | `private-data/agents/bard` | the kids' Yoto entertainer |
 
@@ -52,7 +52,7 @@ systemctl enable --now moprox-dev-fresh@dev.timer moprox-dev-cycle@cook.timer \
   moprox-dev-cycle@coach.timer moprox-dev-cycle@bard.timer moprox-dev-cycle@secretary.timer
 systemctl enable --now moprox-creds-warn.timer
 ```
-They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD**, **MX COOK** and **MX SECRETARY**.
+They'll appear in the Claude app as **MX DEV**, **MX COACH**, **MX BARD**, **MX KITCHEN** and **MX SECRETARY**.
 Naming rule (operator, 2026-09-26): agent names are lowercase everywhere else; the REMOTE name uppercases
 the role: MX DEV, MX COACH. (Both helpers are required — the
 unit's `ExecStartPre` calls them; see "Boot & trust robustness" below.)

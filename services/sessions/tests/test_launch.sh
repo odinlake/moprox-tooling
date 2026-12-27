@@ -63,7 +63,7 @@ ok "$(argv | grep -q 'odinlake-ai-coach' && echo 0 || echo 1)" "and not the coac
 rm -rf "$tmp/state"
 rc=$(run cook /home/mikael/projects/private-data/agents/cook)
 ok "$([ "$rc" = 0 ] && echo 1 || echo 0)" "cook launches (rc=$rc)"
-ok "$(argv | grep -qx 'MX COOK' && echo 1 || echo 0)" "cook registers as 'MX COOK'"
+ok "$(argv | grep -qx 'MX KITCHEN' && echo 1 || echo 0)" "cook registers as 'MX KITCHEN'"
 ok "$(argv | grep -q 'shopping list' && echo 1 || echo 0)" "cook is told to re-read the shopping list, never recall it"
 ok "$(argv | grep -q 'PROTOCOL.md' && echo 0 || echo 1)" "and does not get the dev memory protocol"
 
