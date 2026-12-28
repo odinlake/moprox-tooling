@@ -32,6 +32,7 @@ run() {   # run <instance> <cwd>; leaves argv in $tmp/argv (NUL-separated)
 argv() { tr '\0' '\n' < "$tmp/argv"; }
 
 rc=$(run coach /home/mikael/projects/private-data/agents/coach)
+ok "$(argv | grep -qx -- '--model' && echo 0 || echo 1)" "coach gets no --model (account default)"
 ok "$([ "$rc" = 0 ] && echo 1 || echo 0)" "coach launches (rc=$rc)"
 ok "$(argv | grep -qx 'MX COACH' && echo 1 || echo 0)" "coach registers as 'MX COACH'"
 ok "$(argv | grep -q 'odinlake-ai-coach' && echo 1 || echo 0)" "coach gets the coach system prompt"
@@ -160,6 +161,10 @@ ok "$(hasnt 'STALE FULL HANDOFF')" "...and without the stale file"
 nightly bard "$BARD" 'exit 1'
 ok "$(has 'Nothing in progress.')" "nightly with a failed distiller: the prompt is still sent"
 ok "$(hasnt 'STALE FULL HANDOFF')" "...and without the stale file"
+rm -rf "$tmp/state"
+
+mkdir -p "$tmp/state"; run dev /home/mikael >/dev/null
+ok "$(argv | grep -x -A1 -- '--model' | tail -1 | grep -qx fable && echo 1 || echo 0)" "dev defaults to --model fable"
 rm -rf "$tmp/state"
 
 # The project dir is derived, and a wrong one is silent: it just looks like "no transcript".

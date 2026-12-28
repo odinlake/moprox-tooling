@@ -80,6 +80,7 @@ SUMMARY_STAMP="$STATE_DIR/$ID.recap"
 # Gmail results). If context ever looks bloated, measure before blaming this.
 MCP_CONFIG="${MOPROX_DEV_MCP_CONFIG:-/home/mikael/projects/moprox-tooling/services/sessions/mcp.json}"
 MCP_ARGS=()
+MODEL=""   # set per agent below; empty = the account default
 [ -r "$MCP_CONFIG" ] && MCP_ARGS=(--mcp-config "$MCP_CONFIG")
 
 # Startup recap: submitted automatically when a thread is RESUMED (never on a fresh session — there is
@@ -158,6 +159,9 @@ case "$ID" in
     # Prefix "MX" since 2026-11-02 (operator), was "moprox". Display only: unit names, paths and the
     # lowercase agent ids keep "moprox"; a rename forks the thread on the next start (below).
     RC_NAME="MX DEV"
+    # Operator, 2026-12-28: DEV chats default to Fable. An alias, so it follows the newest Fable; he can
+    # still switch a chat with /model. The other agents keep the account default.
+    MODEL="${MOPROX_DEV_MODEL-fable}"
     PROMPT="You are MX DEV (AGENT_ID=dev), the estate's single general dev session. Until 2026-12-10 there were three (dev one, two and three); they were consolidated into you, and facts and journals tagged one, two or three are your own earlier work. You share the memory dir at /home/mikael/projects/moprox-memory with the estate's other agents. Read /home/mikael/projects/moprox-tooling/services/memory/PROTOCOL.md once at session start and follow it. In short: at task start read CHANGES.md to see what other agents learned; when you save a durable fact, set metadata scope (global or project:NAME), salience, and agents: [dev], and append one line to journals/dev.jsonl describing it. Never hand-edit MEMORY.md, CHANGES.md or CONFLICTS.md — a 10-min reconciler rebuilds those from the fact files + journals. Your thread persists across restarts, so continue it rather than reintroducing yourself; anything you observed earlier in it may be stale, so re-check before stating it. Do not raise closed topics unprompted. Older conversations are a cold archive: when the operator refers to something that is not in your context, find it with topics and thread-search, and take only the short excerpt you need. When answering needs more than a short excerpt (a broad question, a long thread, raw tool output from ~/.claude/projects), give the lookup to a sub-agent and keep only its answer. Never read a whole transcript or archived thread into your own context."
     ;;
   coach)
@@ -185,6 +189,8 @@ case "$ID" in
     exit 64
     ;;
 esac
+
+MODEL_ARGS=(); [ -n "$MODEL" ] && MODEL_ARGS=(--model "$MODEL")
 
 # The estate access map (which box takes SSH, which must be reached another way) rides in dev's SYSTEM
 # prompt, so it is there on every start: fresh, resumed or rolled over. On 2026-12-19 a fresh session
@@ -237,7 +243,7 @@ if [ "$resume" = 1 ]; then
     say "skipping startup recap (one was issued less than $SUMMARY_MIN_GAP s ago)"
   fi
   started=$SECONDS
-  "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" "$@" --append-system-prompt "$PROMPT"
+  "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" "${MODEL_ARGS[@]}" "$@" --append-system-prompt "$PROMPT"
   rc=$?
   # Only treat a FAST exit as "this transcript can't be resumed" — a long-lived session that later dies is
   # an ordinary restart and must keep its pointer.
@@ -303,4 +309,4 @@ elif [ "$HANDOFF" = 1 ] && [ -n "$old_tx" ] && [ -s "$old_tx" ] && [ -x "$HANDOF
 $(cat "$HANDOFF_FILE")
 $(standing_rules)"
 fi
-exec "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" --session-id "$sid" --append-system-prompt "$PROMPT" "$@"
+exec "$CLAUDE" --remote-control "$RC_NAME" "${MCP_ARGS[@]}" "${MODEL_ARGS[@]}" --session-id "$sid" --append-system-prompt "$PROMPT" "$@"
