@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ingest.link_state(): the three Syncthing fields, and that no failure of Syncthing reaches the ingest.
+"""ingest.link_state(): the four Syncthing fields, and that no failure of Syncthing reaches the ingest.
 
     python3 components/notifications/test_link_state.py
 
@@ -29,13 +29,23 @@ def case(name, got, want):
     print(("ok   " if ok else "FAIL ") + f"{name}: got {got!r} want {want!r}")
 
 
-def good(connected=True, need=0, glob=1782774):
+def good(connected=True, need=0, glob=1782774, state="idle"):
+    """`state` is db/status's own `state`, which Syncthing always sends. It is "" for a folder this
+    box is not RUNNING -- paused, or stopped by the folder's own error -- and then every count in
+    the summary is the struct's zero value, because it never opens the database (v1.29.5
+    lib/model/folder_summary.go: "an empty folder summary is returned for not running folders").
+    So not_running() below is the shape of a real 200, not of a failure."""
     return {
         "/rest/system/status": {"myID": ME},
         "/rest/config/folders/ha-notif": {"devices": [{"deviceID": HA}, {"deviceID": ME}]},
         "/rest/system/connections": {"connections": {HA: {"connected": connected}}},
-        "/rest/db/status?folder=ha-notif": {"needBytes": need, "globalBytes": glob},
+        "/rest/db/status?folder=ha-notif": {"needBytes": need, "globalBytes": glob,
+                                            "state": state},
     }
+
+
+def not_running():
+    return good(need=0, glob=0, state="")
 
 
 def install(answers):
@@ -67,7 +77,7 @@ def run():
     return out, buf.getvalue()
 
 
-DASH = "st_conn=- st_need=- st_global=-"
+DASH = "st_conn=- st_need=- st_global=- st_state=-"
 
 with tempfile.TemporaryDirectory() as tmp:
     cfg = Path(tmp) / "config.xml"
@@ -77,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     install(good())
     out, err = run()
-    case("healthy link", out, "st_conn=1 st_need=0 st_global=1782774")
+    case("healthy link", out, "st_conn=1 st_need=0 st_global=1782774 st_state=idle")
     case("healthy link warns nothing", err, "")
     case("four GETs", len(seen), 4)
     case("every GET carries the key in the header", {s[1] for s in seen}, {KEY})
@@ -85,8 +95,28 @@ with tempfile.TemporaryDirectory() as tmp:
     case("every GET has a timeout", {s[3] for s in seen}, {ingest.ST_TIMEOUT})
     case("key is in no URL", any(KEY in s[0] for s in seen), False)
 
-    install(good(connected=False, need=4096, glob=1786870))
-    case("link down, bytes un-pulled", run()[0], "st_conn=0 st_need=4096 st_global=1786870")
+    install(good(connected=False, need=4096, glob=1786870, state="syncing"))
+    case("link down, bytes un-pulled", run()[0],
+         "st_conn=0 st_need=4096 st_global=1786870 st_state=syncing")
+
+    # A folder this box is not running answers 200 with every count zeroed, so st_need=0 there is a
+    # struct default and not "nothing is missing". Without st_state the line is the one a running
+    # and genuinely empty folder prints, and the docstring's rule sends a reader ABOVE Syncthing
+    # for a fault below it.
+    install(not_running())
+    out, err = run()
+    case("folder not running -> says so", out, "st_conn=1 st_need=0 st_global=0 st_state=not-running")
+    case("folder not running is a clean 200, not a warn", err, "")
+    install(good(need=0, glob=0))
+    case("running and genuinely empty is a DIFFERENT line", run()[0],
+         "st_conn=1 st_need=0 st_global=0 st_state=idle")
+
+    a = good()
+    a["/rest/db/status?folder=ha-notif"] = {"needBytes": 0, "globalBytes": 1782774}
+    install(a)
+    out, err = run()
+    case("db/status without a state -> dashes, not a guess", out, DASH)
+    case("db/status without a state -> one warn", err.count("\n"), 1)
 
     a = good()
     a["/rest/system/connections"] = ConnectionRefusedError(111, "Connection refused")

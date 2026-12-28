@@ -173,23 +173,39 @@ def _st_get(base, key, path):
 
 
 def link_state():
-    """What this box's Syncthing says about the HA link and the ha-notif folder, as three fields.
+    """What this box's Syncthing says about the HA link and the ha-notif folder, as four fields.
 
     Needs nothing from HA: the local Syncthing already knows what HA last announced it holds.
 
         st_conn    1|0  the HA device (the folder's device that is not this box) is connected
         st_need    needBytes: bytes HA has announced that this box has not pulled
         st_global  globalBytes: size of the newest announced version of the whole FOLDER
+        st_state   the folder's state HERE: idle|scanning|syncing|cleaning|error|sync-waiting ...,
+                   or `not-running` for Syncthing's empty state, which it reports for a folder it
+                   is not running -- paused in the GUI, or stopped by the folder's own error.
 
     How to read them beside src_state()'s fields when `notif_age_s` is large:
 
-    - st_conn=1 and st_need=0: this box holds everything HA has announced, so the break is ABOVE
-      Syncthing -- the tablet or the HA automation. Those two still cannot be told apart from here.
+    - st_state=not-running: this box's Syncthing is not running the folder at all, and st_need and
+      st_global are then NOT measurements -- see below. The fault is HERE, on claude-dev, and the
+      reason (paused, or the folder's error) is in Syncthing's own journal and GUI.
+    - st_conn=1, st_need=0 and a running st_state: this box holds everything HA has announced, so
+      the break is ABOVE Syncthing -- the tablet or the HA automation. Those two still cannot be
+      told apart from here.
     - st_need>0: HA has bytes this box has not pulled. The fault is the pull on claude-dev.
     - st_conn=0: the link is down, and nothing can be said about what HA holds.
 
+    Why st_state is read first. For a folder it is not running, Syncthing answers db/status with
+    HTTP 200 and the ZERO VALUE of every count -- it never opens the database ("For API backwards
+    compatibility (SyncTrayzor needs it) an empty folder summary is returned for not running
+    folders", v1.29.5 lib/model/folder_summary.go, the version claude-dev runs). So the st_need=0
+    of a paused folder is a struct default and not "nothing is missing", and its st_global=0 is not
+    the folder's size. Without st_state a paused folder's line is `st_conn=1 st_need=0 st_global=0`
+    -- byte-identical to a running and genuinely empty one -- and the rule above would send a
+    reader ABOVE Syncthing for a fault below it.
+
     Do NOT compare st_global with src_bytes: the folder also holds the health backfill files, so
-    the two differ on a healthy link. st_need=0 is the "nothing missing" test.
+    the two differ on a healthy link. st_need=0 on a RUNNING folder is the "nothing missing" test.
 
     One caveat, and what lifts it. st_need and st_global rest on what HA's Syncthing last ANNOUNCED,
     so by themselves they show a stopped HA-side scanner exactly as they show a quiet tablet. But
@@ -207,7 +223,7 @@ def link_state():
 
     Never fails or holds up the ingest: any failure to read Syncthing (config unreadable, refused,
     timeout, bad JSON, no HA device on the folder) is one warn naming the reason and `-` in all
-    three fields. The API key is sent in a header and is never part of a message: the exception
+    four fields. The API key is sent in a header and is never part of a message: the exception
     text of a failed GET carries the reason and not the request headers."""
     try:
         gui = ET.parse(ST_CONFIG).getroot().find("gui")
@@ -223,10 +239,13 @@ def link_state():
         conn = _st_get(base, key, "/rest/system/connections")["connections"][peers[0]]["connected"]
         status = _st_get(base, key, f"/rest/db/status?folder={ST_FOLDER}")
         return (f"st_conn={1 if conn else 0} st_need={int(status['needBytes'])} "
-                f"st_global={int(status['globalBytes'])}")
+                f"st_global={int(status['globalBytes'])} "
+                # "" is what v1.29.5 reports for a folder it is not running; printed bare it would
+                # be a trailing `st_state=`, read as a missing value rather than as the news it is.
+                f"st_state={status['state'] or 'not-running'}")
     except Exception as exc:
         errlog.warn(f"ingest.py: Syncthing link state unreadable ({ST_FOLDER})", exc)
-        return "st_conn=- st_need=- st_global=-"
+        return "st_conn=- st_need=- st_global=- st_state=-"
 
 
 def main():
