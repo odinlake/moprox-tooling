@@ -191,8 +191,19 @@ def link_state():
     Do NOT compare st_global with src_bytes: the folder also holds the health backfill files, so
     the two differ on a healthy link. st_need=0 is the "nothing missing" test.
 
-    One caveat: st_need and st_global rest on what HA's Syncthing last ANNOUNCED, so an HA-side scanner that has
-    stopped looks exactly like a quiet tablet.
+    One caveat, and what lifts it. st_need and st_global rest on what HA's Syncthing last ANNOUNCED,
+    so by themselves they show a stopped HA-side scanner exactly as they show a quiet tablet. But
+    since 2026-12-19 SRC has a second writer: the is_estate() lines (phone step and blood-pressure
+    samples), appended on HA to the same file in the same folder. So `src_age_s` is the age of the
+    newest HA append that came all the way: HA append -> HA scan -> link -> local write.
+
+    - `notif_age_s` far larger than `src_age_s`, and src_lines > notif_lines: scanner, link and
+      local write all worked AFTER the last notification. What remains is the tablet, or an HA
+      automation or sensor specific to notifications.
+    - `src_age_s` as old as `notif_age_s`: nothing has come through since, and the caveat stands.
+
+    Estate lines arrive a few times a day, with overnight gaps of hours: compare the two ages in
+    hours and days, never minutes. Evidence: moprox-memory/notif-second-writer-kills-syncthing-leg.
 
     Never fails or holds up the ingest: any failure to read Syncthing (config unreadable, refused,
     timeout, bad JSON, no HA device on the folder) is one warn naming the reason and `-` in all
