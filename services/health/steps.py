@@ -182,6 +182,10 @@ def daily(samples, today, stats=()):
     for d, r in rows.items():
         r["n"] = count[d]
     basis = {"statistics_short_term": "ha-5min", "statistics": "ha-hourly"}
+    # The companion sensors are in the same statistics snapshot, period for period, so a stats row
+    # can carry distance/floors too -- the same join read_backfill does for the recorder's raw
+    # states. Without it every pre-samples day reads as absent data (steps.jsonl 2026-10-07..12-08).
+    comp = {(st["table"], st["entity"], st["start"]): _num(st["state"]) for st in stats}
     for table in ("statistics_short_term", "statistics"):
         seq = sorted((st["start"], int(_num(st["state"])), st) for st in stats
                      if st["table"] == table and st["entity"] == STEPS and _num(st["state"]) is not None)
@@ -194,8 +198,11 @@ def daily(samples, today, stats=()):
             d = _day(iso)
             r = rows.get(d)
             if r is None or (r["basis"] != "samples" and v > r["steps"]):
-                rows[d] = {"date": d, "steps": v, "distance": None, "distance_unit": None,
-                           "floors_ascended": None, "at": iso, "n": 0, "basis": basis[table]}
+                dist = comp.get((table, "sensor.mophone_distance", iso))
+                rows[d] = {"date": d, "steps": v, "distance": dist,
+                           "distance_unit": None if dist is None else "m",
+                           "floors_ascended": comp.get((table, "sensor.mophone_floors_ascended", iso)),
+                           "at": iso, "n": 0, "basis": basis[table]}
     out = []
     for d in sorted(rows):
         r = rows[d]

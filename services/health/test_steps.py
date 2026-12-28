@@ -88,5 +88,25 @@ def test_early_stop_is_partial():
     assert (r["steps"], r["last_report"], r["partial"]) == (0, "05:38", True), r
 
 
+def test_statistics_row_carries_companions():
+    st = lambda e, iso, n: {"table": "statistics", "entity": e, "start": iso, "state": n, "sum": 0}
+    D, U = "sensor.mophone_distance", "sensor.mophone_floors_ascended"
+    # three hourly periods; 14:00 wins on steps, so its companions are the ones to carry
+    rows = steps.daily([], "2026-12-21", [
+        st(steps.STEPS, "2026-11-05T09:00:00+00:00", 1000), st(D, "2026-11-05T09:00:00+00:00", 700),
+        st(U, "2026-11-05T09:00:00+00:00", 2),
+        st(steps.STEPS, "2026-11-05T14:00:00+00:00", 9000), st(D, "2026-11-05T14:00:00+00:00", 6100),
+        st(U, "2026-11-05T14:00:00+00:00", 11),
+        st(steps.STEPS, "2026-11-05T19:00:00+00:00", 4000), st(D, "2026-11-05T19:00:00+00:00", 2900),
+        st(U, "2026-11-05T19:00:00+00:00", 5)])
+    r = rows[0]
+    assert (r["steps"], r["distance"], r["distance_unit"], r["floors_ascended"]) == (
+        9000, 6100.0, "m", 11.0), r
+    # a snapshot with no companion period must leave both unset and claim no unit
+    r = steps.daily([], "2026-12-21", [st(steps.STEPS, "2026-11-07T10:00:00+00:00", 500),
+                                       st(steps.STEPS, "2026-11-07T15:00:00+00:00", 2500)])[0]
+    assert (r["distance"], r["distance_unit"], r["floors_ascended"]) == (None, None, None), r
+
+
 if __name__ == "__main__":
-    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); test_early_stop_is_partial(); print("ok")
+    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); test_early_stop_is_partial(); test_statistics_row_carries_companions(); print("ok")
