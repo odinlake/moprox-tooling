@@ -19,5 +19,8 @@ res = analyse_safe(hr_per_second, duration_min, Athlete(), sport_label, timestam
 - `part_a_logic.py` = base logic; `part_a_revisions.py` = R1–R7 fixes, use `analyse_safe`.
 - Validated against the full export: reproduces the trusted recent classifications and corrects
   two that the previous first-cut got wrong (interval sessions mislabelled tempo).
+- Tempo vs easy (2026-12-28): a continuous run over the easy ceiling is `easy`, not `tempo`, when its
+  60s-smoothed HR is still near peak after `TEMPO_END_MAX_MIN` (40) minutes: a tempo's hard part has
+  ended by then, an easy run drifts to the finish. Raise the constant if tempo sessions get longer.
 - Persona / commentary context (private, drives the training agent) lives in
   `odinlake/private-data: agents/training/training-context.md`.

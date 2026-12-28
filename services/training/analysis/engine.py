@@ -224,6 +224,8 @@ def pd_rolling(x, window_s, fn):
 #   4. If intervallic: split speed vs vo2max by median work-bout DURATION
 #      (short ~<=120s -> speed; long ~>=180s -> vo2max). Fallback to
 #      cycle period if bout edges are noisy.
+#   4b. If continuous and HR is still near its peak after TEMPO_END_MAX_MIN
+#      minutes: easy (cardiac drift on a steady run; a tempo has ended).
 #   5. If continuous and not easy: "tempo" if smoothed plateau sits within
 #      TEMPO_BAND of LT2 (at/just-below). If plateau pushes clearly above
 #      LT2 for a sustained continuous block, it's a threshold/cruise effort
@@ -244,6 +246,11 @@ MIN_RECOVERY_BPM       = 15      # JUDGEMENT: real intervals recover deeply betw
 SHORT_BOUT_MAX_S       = 120     # work bout <=120s => "speed" candidate
 LONG_BOUT_MIN_S        = 180     # work bout >=180s => "vo2max" candidate
 TEMPO_BAND_BPM         = 6.0     # plateau within +/-6 bpm of LT2 => tempo
+TEMPO_END_MAX_MIN      = 40      # JUDGEMENT (operator 2026-12-28): a tempo's hard part (5' warm-up + up
+                                 # to 30' work) is over by 35'; an easy run holds one speed to 45'.
+                                 # 60s-smoothed HR still within TEMPO_BAND of its peak after this many
+                                 # minutes is drift on an easy run, not tempo. 2026 runs with a logged
+                                 # belt speed: easy 43.4-44.7', tempo 25.5-34.6'. Grow it if tempos grow.
 SMOOTH_EASY_S          = 60      # smoothing window for the easy test
 SMOOTH_STRUCT_S        = 15      # smoothing window for peak/trough work
 
@@ -326,6 +333,13 @@ def classify_session(hr, duration_min, ath: Athlete, sport_label: str = "") -> C
         return Classification(stype, True, n_bouts, med, smoothed_peak,
                               above_lt2=above, hr_clamp_suspected=clamp,
                               notes=notes)
+
+    # --- continuous, HR still near its peak late in the run => easy with drift ---
+    hard_until_min = np.where(sm60 >= smoothed_peak - TEMPO_BAND_BPM)[0][-1] / 60.0
+    if hard_until_min > TEMPO_END_MAX_MIN:
+        notes.append("continuous, HR near peak until %.1f' (> %d') => easy" % (hard_until_min, TEMPO_END_MAX_MIN))
+        return Classification("trail_easy" if is_trail else "easy", False, 0, None, smoothed_peak,
+                              above_lt2=False, hr_clamp_suspected=False, notes=notes)
 
     # --- continuous, not easy => tempo / threshold ---
     # plateau = median of upper-quartile of the smoothed block (the
