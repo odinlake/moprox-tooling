@@ -174,16 +174,31 @@ with tempfile.TemporaryDirectory() as d:
          "only 7/12 (58%)")
     case("last_n: min_records still gates", at(after, day_lane(last_n=3)), None)
 
-    # --- both, neither, or a last_n that is not a whole number >= 1: raise, never judge.
+    # --- both, neither, or a last_n that is not a whole number >= 1: raise, never judge. And the
+    # same of window_h, the alternative it is declared against: a window of 0 or fewer hours holds
+    # no record, so `total` is 0, 0 is under any min_records >= 1, and the lane printed `ok` for
+    # ever at no level. `True` is excluded because isinstance says it is an int and it would
+    # silently mean a 1 h window; a string reached the arithmetic and raised a bare TypeError
+    # naming neither the key nor the lane.
     for name, kw in (("both window_h and last_n", {"window_h": 240, "last_n": 10}),
                      ("neither window_h nor last_n", {}),
                      ("last_n 0", {"last_n": 0}), ("last_n 2.5", {"last_n": 2.5}),
-                     ("last_n true", {"last_n": True})):
+                     ("last_n true", {"last_n": True}),
+                     ("window_h 0", {"window_h": 0}),
+                     ("window_h 0.0", {"window_h": 0.0}),
+                     ("window_h -240", {"window_h": -240}),
+                     ("window_h true", {"window_h": True}),
+                     ("window_h '240' as text", {"window_h": "240"})):
         try:
             run(day_lane(**kw))
             case(f"{name} raises", "returned", "ValueError")
         except ValueError as exc:
             case(f"{name} raises", "NOT being evaluated" in str(exc), True)
+    # The legal values stay legal, and a fractional window is a real setting (0.5 h).
+    case("window_h 240 still judges", (at(before, day_lane(window_h=240)) or "").split(" of")[0],
+         "only 6/11 (55%)")
+    case("window_h 0.5 is legal and judges",
+         (at(after, day_lane(window_h=0.5, min_records=1)) or "").split(" of")[0], "only 0/1 (0%)")
 
 print(f"{sum(results)}/{len(results)} ok")
 sys.exit(0 if all(results) else 1)

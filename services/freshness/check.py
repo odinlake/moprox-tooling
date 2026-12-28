@@ -496,7 +496,8 @@ def check_jsonl_fraction(lane, skips):
     stepped 6/10 to 5/9 and ok to STALE with no write to the file in 12 h (i-20261211-101241,
     moprox-memory/coverage-lane-verdict-set-by-midnight-window-edge). A `last_n` verdict changes
     only when the file does. What it gives up is age: its N rows may be old, and saying so is the
-    job of a jsonl_newest lane on the same file. Naming both or neither raises.
+    job of a jsonl_newest lane on the same file. Naming both or neither raises, and so does a
+    window_h that is not a positive number of hours: a window nothing can fall in reads `ok`.
 
     Neither bound present is a config error, not an empty lane: it would compute a fraction and
     compare it against nothing, i.e. print `ok` forever. It raises, for the reason _match raises.
@@ -528,6 +529,22 @@ def check_jsonl_fraction(lane, skips):
     if last_n is not None and (type(last_n) is not int or last_n < 1):
         raise ValueError(f"last_n must be a whole number >= 1, not {last_n!r} — the lane is NOT "
                          f"being evaluated")
+    # And the SAME guard on the alternative declared one line above. A window of 0 or fewer hours
+    # puts `cutoff` at now or in the future, so every record is dropped by `t < cutoff`, `total`
+    # lands at 0, 0 is under any min_records >= 1 and the function returns None — `ok`, for ever,
+    # with nothing at any level: the silent-forever class this function already refuses three ways
+    # (no bound, a floor of 0, a ceiling of 1) and `last_n` refuses above. Driven on a 60-row Amex
+    # corpus where 55 rows carry detail, the shipped 336 h window reports `55/60 (92%) ... ABOVE the
+    # ceiling 10%` and window_h 0, -336, 0.0 and True all return None. A bool is excluded for the
+    # reason min_fraction excludes it: `True` is an int to isinstance and would silently mean 1 h.
+    # A non-number reached `time.time() - window_h * HOUR` and errored as a bare TypeError naming
+    # neither the key nor the lane; it is refused here with the others.
+    window_h = lane.get("window_h")
+    if last_n is None and (isinstance(window_h, bool)
+                           or not isinstance(window_h, (int, float)) or window_h <= 0):
+        raise ValueError(f"window_h must be a positive number of hours, not {window_h!r} — no "
+                         f"record can fall in a trailing window of that length, so the lane would "
+                         f"read ok for ever; it is NOT being evaluated")
     paths = expand(lane["glob"])
     if not paths:
         return f"no files match {lane['glob']}"
