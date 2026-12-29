@@ -478,9 +478,11 @@ def main():
             continue
         # The range asked for always holds the newest stored row, so a healthy answer returns at
         # least that row again. Zero rows is legitimate only for an account with nothing stored, or
-        # when the bank's window has moved past the newest row (`actual` is the clamped date). An
-        # empty page and a renamed key both arrive here as zero rows without raising.
-        if since and since > actual and not rows:
+        # when the bank's window has moved STRICTLY past the newest row (`actual` is the clamped
+        # date, and the 422 calls it "the earliest date the consent still covers", so a row booked
+        # on `actual` itself is inside the range served and a healthy answer returns it). An empty
+        # page and a renamed key both arrive here as zero rows without raising.
+        if since and since >= actual and not rows:
             errlog.err(f"swedbank: {sl} ({uid}) got a hollow answer: no transactions from {actual} "
                        f"on, although the bank served a row booked {since} before. This is not "
                        f"\"nothing new\" — that account is NOT updated")

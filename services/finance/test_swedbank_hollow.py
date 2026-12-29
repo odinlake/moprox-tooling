@@ -107,6 +107,13 @@ def test_row_out_of_window_is_healthy(d):
     assert_clean(Env(d, {"a": [row(ago(120))]}, {"a": EMPTY}, floor=ago(90)).run())
 
 
+def test_row_on_the_window_floor_is_hollow(d):
+    """The stored row sits ON the date the 422 names, which that date still covers, so an answer
+    with no rows at all is hollow. One calendar day wide per stalled store, and it is the last day
+    the row is refetchable at all."""
+    assert_untouched(Env(d, {"a": [row(ago(90))]}, {"a": EMPTY}, floor=ago(90)).run(), 1)
+
+
 def test_one_hollow_one_echo(d):
     r = row(ago(3))
     rc, out, art = Env(d, {"a": [r], "b": [r]}, {"a": EMPTY, "b": {"transactions": [r]}}).run()
