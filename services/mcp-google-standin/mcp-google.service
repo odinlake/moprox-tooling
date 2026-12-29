@@ -3,7 +3,7 @@
 #
 # The stand-in on claude-dev was disabled when the mcp-google LXC went live (2026-07-04). The live
 # unit is moprox-homelab `services/mcp-google/systemd/mcp-google.service`, installed on host
-# mcp-google (CTID 107, 192.168.1.223) as /etc/systemd/system/mcp-google.service; verified
+# mcp-google (CTID 107, 192.168.1.223; SSH on 10.10.10.5 only) as /etc/systemd/system/mcp-google.service; verified
 # byte-identical to that repo copy on 2026-11-26 (i-20261126-144341). Its config is
 # /etc/mcp-google/mcp-google.env on the guest.
 #
