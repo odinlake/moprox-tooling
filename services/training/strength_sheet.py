@@ -5,7 +5,7 @@
 
 The charts are not redrawn here. strengthProgress() is lifted verbatim from the dashboard's
 index.html and run by headless Chromium on the same strength.json, so the sheet always matches the
-panel, including every change made to the panel later. Layout: portrait A4, 6 mm margins, two
+panel, including every change made to the panel later. Layout: portrait A4, 6 mm margins, three
 charts across (operator 2026-10-16: "closely replicated on a single page with small margins and
 spacing"). The dashboard's strength panel links both files.
 
@@ -28,7 +28,8 @@ h1{font-size:12pt;margin:0 0 1mm} h1 span{font-weight:400;color:var(--mut);font-
 svg{display:block;width:100%%;height:auto}
 .axis{fill:var(--mut);font-size:10px}.grid line{stroke:var(--grid)}
 .muted{color:var(--mut)}
-#c > div:first-child{grid-template-columns:1fr 1fr !important;gap:2mm 4mm !important;margin:0 0 1mm !important}
+.sp-idx,.sp-hint{display:none !important}
+.sp-row{display:grid !important;grid-template-columns:1fr 1fr 1fr !important;gap:2mm 4mm !important;margin:0 0 1mm !important;overflow:visible !important}
 #c > div.muted{font-size:7.5pt !important;margin:0 !important}
 """ % W_PX
 

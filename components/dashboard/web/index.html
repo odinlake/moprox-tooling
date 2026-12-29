@@ -368,21 +368,28 @@ function progChart(sess, series, head, thr, agg, info, dom){
 // axis. Grey dashed = the lift this one replaced. A feed from before `progress` existed draws nothing.
 function strengthProgress(d){
   const P = d.progress; if(!P) return "";
-  const lifts = Object.values(P).filter(p => p.points && p.points.length); if(!lifts.length) return "";
+  const lifts = Object.entries(P).map(([key,p]) => ({...p, key})).filter(p => p.points && p.points.length); if(!lifts.length) return "";
   const T = s => new Date(s+"T00:00:00Z").getTime(), DAY = 86400000;
   const all = [];
   lifts.forEach(p => { p.points.forEach(x=>all.push(T(x.date)));
-    (p.predecessor?p.predecessor.points:[]).forEach(x=>all.push(T(x.date))); });
+    (p.predecessor?p.predecessor.points:[]).forEach(x=>all.push(T(x.date)));
+    (p.variants||[]).forEach(v=>v.points.forEach(x=>all.push(T(x.date)))); });
   const t0 = Math.min(...all)-2*DAY, t1 = Math.max(...all)+3*DAY;
-  // Fortnightly Monday ticks, shared by every panel (the prototype's sharex).
+  // Four-weekly Monday ticks, shared by every panel (the prototype's sharex). Fortnightly ran the
+  // labels into each other once the log spanned four months.
   const ticks = []; { const m = new Date(t0); m.setUTCDate(m.getUTCDate()+((8-m.getUTCDay())%7));
-    for(let t=m.getTime(); t<=t1; t+=14*DAY) ticks.push(t); }
+    for(let t=m.getTime(); t<=t1; t+=28*DAY) ticks.push(t); }
   const MO = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const dl = t => { const x=new Date(t); return x.getUTCDate()+" "+MO[x.getUTCMonth()]; };
   const f1 = v => (Math.round(v*10)/10).toString();
   const W=250, H=168, pL=28, pR=8, pT=26, pB=18;
   const px = t => pL+(t-t0)/(t1-t0)*(W-pL-pR);
   const ink = "var(--fg)", mut = "var(--mut)", acc = "var(--accent)", grey = "#9ba1a8";
+  // The same movement on another machine (strength.py VARIANTS): its own colour and SQUARE markers,
+  // never joined to the main line, because the loads do not compare across machines.
+  const VCOL = ["#bc4c00", "#8250df"];
+  const last = p => { const timed=p.unit==="s", q=[p,...(p.variants||[])].map(s=>s.points.filter(x=>timed?x.secs!=null:x.e1rm!=null).pop()).filter(Boolean)
+      .sort((a,b)=>a.date<b.date?-1:1).pop(); return q ? (timed ? `${Math.round(q.secs)} s` : `${f1(q.kg)} kg × ${f1(q.reps)}`) : ""; };
   const panel = p => {
     const timed = p.unit==="s", u = timed ? " s" : " kg";
     const e = timed ? p.points.map(x=>({t:T(x.date),v:x.secs,x}))
@@ -390,7 +397,9 @@ function strengthProgress(d){
     const step = p.points.map(x=>({t:T(x.date),v:timed?x.secs:x.kg}));
     const pre = (!timed && p.predecessor) ? p.predecessor.points.map(x=>({t:T(x.date),v:x.e1rm,x})) : [];
     const outl = timed ? [] : (p.outliers||[]);
-    const vals = [...e,...step,...pre].map(o=>o.v).concat(outl.map(o=>o.e1rm));
+    const vars = timed ? [] : (p.variants||[]).map((v,i)=>({label:v.label, col:VCOL[i%VCOL.length],
+      e: v.points.filter(x=>x.e1rm!=null).map(x=>({t:T(x.date),v:x.e1rm,x})), step: v.points.map(x=>({t:T(x.date),v:x.kg}))}));
+    const vals = [...e,...step,...pre,...vars.flatMap(v=>[...v.e,...v.step])].map(o=>o.v).concat(outl.map(o=>o.e1rm));
     const lo0=Math.min(...vals), hi0=Math.max(...vals), pad=(hi0-lo0)*0.2||5, lo=lo0-pad, hi=hi0+pad*1.6;
     const py = v => H-pB-(v-lo)/(hi-lo)*(H-pT-pB);
     // ~4 round y ticks
@@ -435,16 +444,44 @@ function strengthProgress(d){
         : `<text x="${zx}" y="${(zy-17).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="${ink}">${Math.round(z.v)}${u}</text>`
           + `<text x="${zx}" y="${(zy-7).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="600" fill="${ink}">(${f1(z.x.kg)} × ${f1(z.x.reps)})</text>`;
     }
+    vars.forEach(v=>{
+      svg += `<path d="${stepPath(v.step)}" fill="none" stroke="${v.col}" stroke-opacity="0.25" stroke-width="1.6"/>`;
+      if(!v.e.length) return;
+      svg += `<path d="${path(v.e)}" fill="none" stroke="${v.col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+        + v.e.map(o=>`<rect x="${(px(o.t)-2.8).toFixed(1)}" y="${(py(o.v)-2.8).toFixed(1)}" width="5.6" height="5.6" fill="${v.col}" stroke="var(--panel)" stroke-width="1.2">`
+          +`<title>${o.x.date} · ${v.label} · ${f1(o.x.kg)} kg × ${f1(o.x.reps)} → est. 1RM ${o.x.e1rm} kg</title></rect>`).join("");
+      const z=v.e[v.e.length-1], zx=px(z.t).toFixed(1);
+      svg += `<text x="${zx}" y="${(py(z.v)-17).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="${ink}">${Math.round(z.v)}${u}</text>`
+           + `<text x="${zx}" y="${(py(z.v)-7).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="600" fill="${ink}">(${f1(z.x.kg)} × ${f1(z.x.reps)})</text>`;
+    });
+    // Which line is which machine, under the title: a dot for the main line, a square per variant.
+    let key = "";
+    if(vars.length){ let x = 2;
+      key = `<circle cx="${x+3}" cy="21" r="2.9" fill="${acc}"/><text x="${x+9}" y="24" font-size="8.5" fill="${mut}">${p.label||""}</text>`;
+      x += 20 + (p.label||"").length*4.6;
+      vars.forEach(v=>{ key += `<rect x="${x}" y="18.2" width="5.6" height="5.6" fill="${v.col}"/><text x="${x+9}" y="24" font-size="8.5" fill="${mut}">${v.label}</text>`;
+        x += 15 + v.label.length*4.6; }); }
     outl.forEach(o=>{ const x=px(T(o.date)), y=py(o.e1rm);
       svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="none" stroke="${acc}" stroke-width="1.4"><title>${o.date} · ${f1(o.kg)} kg × ${f1(o.reps)}: off the working line → est. ${o.e1rm} kg</title></circle>`
            + `<text x="${(x-7).toFixed(1)}" y="${(y+3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="${ink}">${f1(o.kg)} ×${f1(o.reps)} → est. ${Math.round(o.e1rm)}</text>`; });
     const pct = p.change_pct==null ? "" : `<tspan fill="${mut}" font-weight="400">  ${p.change_pct>=0?"+":""}${Math.round(p.change_pct)}%</tspan>`;
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${p.title}"><text x="2" y="12" font-size="11" font-weight="600" fill="${ink}">${p.title}${pct}</text>`
-         + `<g class="grid">${g}</g>${yl}${xl}${svg}</svg>`;
+         + key + `<g class="grid">${g}</g>${yl}${xl}${svg}</svg>`;
   };
+  // One strip, scrolled sideways: the page stays one chart tall however many lifts there are
+  // (operator 2026-12-29). The index pops out over the strip; each entry jumps to its chart and
+  // carries the lift's latest dose, so it doubles as a one-glance summary. Class names, no ids on
+  // the layout: strength_sheet.py restyles .sp-row as a grid and hides .sp-idx.
+  const pc = p => p.change_pct==null ? "" : `<span style="color:${p.change_pct>=0?"#1a7f37":"#cf222e"}">${p.change_pct>=0?"+":""}${Math.round(p.change_pct)}%</span>`;
+  const jump = "document.getElementById('sp-'+this.dataset.k).scrollIntoView({behavior:'smooth',inline:'start',block:'nearest'});this.closest('details').open=false";
+  const idx = `<details class="sp-idx" style="position:relative;margin:.1rem 0 .3rem"><summary style="cursor:pointer;font-size:.8rem;color:var(--accent);list-style:none;display:inline-block;border:1px solid var(--bd);border-radius:999px;padding:.12rem .7rem;user-select:none">☰ ${lifts.length} lifts · jump to…</summary>`
+    + `<div style="position:absolute;z-index:5;top:1.9rem;left:0;width:min(30rem,100%);box-sizing:border-box;max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--bd);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);padding:.25rem">`
+    + lifts.map(p=>`<div data-k="${p.key}" onclick="${jump}" style="display:flex;gap:.6rem;align-items:baseline;padding:.42rem .55rem;cursor:pointer;font-size:.84rem;border-bottom:1px solid var(--grid)"><span style="flex:1">${p.title}</span><span class="muted" style="font-size:.76rem;white-space:nowrap">${last(p)}</span><span style="font-size:.76rem;min-width:2.6rem;text-align:right">${pc(p)}</span></div>`).join("")
+    + `</div></details>`;
   const skipped = d.progress_skipped ? ` · <span class="est" title="rows a chart could not read — strength.py logs each at warn level">${d.progress_skipped} row(s) unreadable</span>` : "";
-  return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.6rem 1rem;margin:.2rem 0 .4rem">${lifts.map(panel).join("")}</div>`
-       + `<div class="muted" style="font-size:.72rem;margin-bottom:.8rem">line = est. 1-rep max from weight × reps (Epley; trend, not a true max) · faint step = working load · grey = the lift it replaced · % = change in est. max (plank: in seconds)${skipped}</div>`;
+  return idx
+       + `<div class="sp-row" style="display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;margin:.2rem 0 .4rem;padding-bottom:.3rem">${lifts.map(p=>`<div class="sp-c" id="sp-${p.key}" style="flex:0 0 min(310px,86%);scroll-snap-align:start">${panel(p)}</div>`).join("")}</div>`
+       + `<div class="muted" style="font-size:.72rem;margin-bottom:.8rem"><span class="sp-hint">swipe sideways for more · </span>line = est. 1-rep max from weight × reps (Epley; trend, not a true max) · faint step = working load · grey = the lift it replaced · squares = same movement on another machine, loads not comparable · % = change in est. max (plank: in seconds)${skipped}</div>`;
 }
 // Resistance work has no HR trace, so it gets its own panel rather than a row in the session table:
 // load and reps are the measurement, and there is nothing to draw a sparkline from. Volume load is
@@ -565,7 +602,8 @@ async function loadStrength(){
       <a href="${DATA}training/strength-sheet.pdf?v=${sv}" target="_blank" title="charts on one A4 page" style="font-size:.72rem">PDF</a></span>` : "";
   el.innerHTML = `<h2>${sheet}Strength <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.72rem;color:var(--mut)">— no HR; load and reps are the measurement</span></h2>
     ${strengthProgress(d)}
-    <div class="row" style="gap:1rem;align-items:flex-start;flex-wrap:wrap">
+    <details><summary style="cursor:pointer;font-size:.8rem;color:var(--accent)">Log: ${Object.keys(d.movements).length} movements, last ${Math.min(8,d.sessions.length)} sessions</summary>
+    <div class="row" style="gap:1rem;align-items:flex-start;flex-wrap:wrap;margin-top:.4rem">
       <div style="flex:1;min-width:260px"><table class="compact">
         <thead><tr><th>movement</th><th class="num">best</th><th class="num" title="times logged">n</th><th></th></tr></thead>
         <tbody>${movs}</tbody></table></div>
@@ -574,7 +612,7 @@ async function loadStrength(){
           <th class="num" title="${esc(d.volume_note||"")}">vol</th><th>movements</th></tr></thead>
         <tbody>${sess}</tbody></table></div>
     </div>
-    <div class="muted" style="font-size:.72rem;margin-top:.4rem">vol = sets × reps × kg, an index comparable only against itself. “+” means the session also held bodyweight or timed work, which carries no volume. <span class="est">Italic</span> is a load the log says was assumed from the prescription, not observed — hover it.</div>${wline}`;
+    <div class="muted" style="font-size:.72rem;margin-top:.4rem">vol = sets × reps × kg, an index comparable only against itself. “+” means the session also held bodyweight or timed work, which carries no volume. <span class="est">Italic</span> is a load the log says was assumed from the prescription, not observed — hover it.</div>${wline}</details>`;
 }
 
 async function loadTraining(){

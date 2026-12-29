@@ -434,10 +434,21 @@ PROGRESS = (
     ("standing-barbell-calf-raise", "Standing calf raise", None, None, 1.0, "kg"),
     ("barbell-overhead-press", "Overhead press", "db-shoulder-press", "DB press, both hands", 2.0, "kg"),
     ("seated-row", "Seated row", None, None, 1.0, "kg"),
+    ("rack-pull", "Rack pull", None, None, 1.0, "kg"),
+    ("db-one-arm-row", "One-arm DB row (per dumbbell)", None, None, 1.0, "kg"),
     ("leg-curl-technogym-isotonic", "Leg curl", None, None, 1.0, "kg"),
     ("lat-pulldown", "Lat pulldown", None, None, 1.0, "kg"),
+    ("pallof-press", "Pallof press (each side)", None, None, 1.0, "kg"),
     ("plank", "Plank", None, None, 1.0, "s"),
 )
+# The same movement on a different machine: one panel, its own line (operator 2026-12-29: "both
+# kinds of leg curl should show in the same chart. Just make sure something distinguishes them").
+# The loads are NOT comparable across machines (35 kg on the Technogym unit, 26 kg on the Friskis
+# plate stack), so the lines are never joined and the panel's % is left out: each line reads
+# against itself only. lift -> (its own label, ((variant key, variant label), ...)).
+VARIANTS = {
+    "leg-curl-technogym-isotonic": ("Technogym (UK)", (("leg-curl-mechanical", "Friskis seated stack"),)),
+}
 # A sets_detail set this far below a working set's reps is not the working set: the 2 Oct squat
 # opened 70 kg x5 by plate miscalculation. Drawn apart, at its own Epley estimate, never joined.
 OUTLIER_REPS = 8
@@ -577,6 +588,13 @@ def progress(rows):
                 if pp:
                     p["predecessor"] = {"ex": pre, "label": pre_label, "scale": pre_scale,
                                         "points": pp}
+        if ex in VARIANTS:
+            label, others = VARIANTS[ex]
+            vs = [{"ex": k, "label": lab, "points": _day_points(rows, k, 1.0, unit, bad)}
+                  for k, lab in others]
+            vs = [x for x in vs if x["points"]]
+            if vs:
+                p["label"], p["variants"], p["change_pct"] = label, vs, None
         out[ex] = p
     return out, len(bad)
 
