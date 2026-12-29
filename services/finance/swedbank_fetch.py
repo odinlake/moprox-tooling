@@ -461,14 +461,14 @@ def main():
 
     OUTDIR.mkdir(parents=True, exist_ok=True)
     accounts = sess.get("accounts") or []
-    store, added_total, failed = {}, 0, []
+    store, added_total, fetched_total, failed = {}, 0, 0, []
     for acct in accounts:
         sl, uid = slug(acct), acct["uid"]
         path = OUTDIR / f"{sl}.jsonl"
         existing = load(path)
-        since = None if full else newest(existing)
+        since = newest(existing)
         date_from = ((datetime.fromisoformat(since).date() - timedelta(days=OVERLAP_DAYS)).isoformat()
-                     if since else (date.today() - timedelta(days=400)).isoformat())
+                     if since and not full else (date.today() - timedelta(days=400)).isoformat())
         try:
             rows, actual = fetch_account(cfg, tok, uid, date_from)
         except Exception as exc:
@@ -476,6 +476,18 @@ def main():
             store[sl] = existing
             failed.append(sl)
             continue
+        # The range asked for always holds the newest stored row, so a healthy answer returns at
+        # least that row again. Zero rows is legitimate only for an account with nothing stored, or
+        # when the bank's window has moved past the newest row (`actual` is the clamped date). An
+        # empty page and a renamed key both arrive here as zero rows without raising.
+        if since and since > actual and not rows:
+            errlog.err(f"swedbank: {sl} ({uid}) got a hollow answer: no transactions from {actual} "
+                       f"on, although the bank served a row booked {since} before. This is not "
+                       f"\"nothing new\" — that account is NOT updated")
+            store[sl] = existing
+            failed.append(sl)
+            continue
+        fetched_total += len(rows)
         before = len(existing)
         for t in rows:
             existing[key(t)] = t
@@ -493,9 +505,12 @@ def main():
     # identical in both cases (analyst cycle 103, 2026-08-15: 7 of 7 accounts 429'd, exit 0, artifact
     # restamped, no incident). The artifact is the load-bearing part — `generated` is a freshness
     # claim, and restamping it from stored copies asserts a currency the run did not establish.
-    if failed and len(failed) == len(accounts):
-        errlog.err(f"swedbank: ALL {len(accounts)} accounts failed — artifact left untouched at its "
-                   f"previous stamp rather than restamped from stored copies")
+    # Counted in rows, not in failures: an account with nothing stored answers zero rows on a good
+    # day too, so it never fails, and "all accounts failed" would miss a fully hollow run.
+    if failed and not fetched_total:
+        errlog.err(f"swedbank: {len(failed)} of {len(accounts)} accounts failed and none returned a "
+                   f"row — artifact left untouched at its previous stamp rather than restamped from "
+                   f"stored copies")
         return 1
     # The store audits itself against the bank's own balances. This is the only signal in the lane
     # that distinguishes "this account had no transactions" from "we lost the ones it had": the 422
