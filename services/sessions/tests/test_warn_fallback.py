@@ -43,10 +43,12 @@ def check(name, cond):
 
 
 def setup(days_left):
-    """A creds file `days_left` from expiry, an env file, and no importable tg."""
+    """A creds file `days_left` from expiry, an env file, and no importable tg. Returns the expiry date
+    as the warning prints it (local time, like describe())."""
+    exp = time.time() + days_left * 86400
     c = tmp / "creds.json"
     c.write_text(json.dumps({"claudeAiOauth": {
-        "refreshTokenExpiresAt": (time.time() + days_left * 86400) * 1000}}))
+        "refreshTokenExpiresAt": exp * 1000}}))
     cc.CREDS = c
     env = tmp / "telegram.env"
     env.write_text("TELEGRAM_BOT_TOKEN=BOTTOK\n# a comment\nTELEGRAM_CHAT_ID='424242'\n")
@@ -57,6 +59,7 @@ def setup(days_left):
     cc.forward_dir = lambda: tmp
     sys.modules.pop("tg", None)
     sent.clear()
+    return time.strftime("%Y-%m-%d", time.localtime(exp))
 
 
 # --- above the threshold: still silent -------------------------------------------------
@@ -89,7 +92,7 @@ check("unreadable credentials still raise a message", len(sent) == 1 and "unread
 # --- no creds for the fallback either: exit 0, but LOUD --------------------------------
 # journald files an un-prefixed stderr line at PRIORITY=6, so the guard that could not speak used to
 # look exactly like the guard with nothing to say. `<3>` is the only thing that reaches a detector.
-setup(3.2)
+deadline = setup(3.2)
 cc.TG_ENV = tmp / "no-env"
 buf = io.StringIO()
 with contextlib.redirect_stderr(buf):
@@ -97,7 +100,7 @@ with contextlib.redirect_stderr(buf):
 undelivered = buf.getvalue()
 check("a dead transport still exits 0", rc == 0 and not sent)
 check("...and says so at err level, naming the deadline it could not deliver",
-      any(l.startswith("<3>") and "2026-" in l for l in undelivered.splitlines()))
+      any(l.startswith("<3>") and deadline in l for l in undelivered.splitlines()))
 
 # --- the fallback WORKS: a delivered warning must not red anything ---------------------
 setup(3.2)
