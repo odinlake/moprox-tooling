@@ -17,7 +17,8 @@ def until(days):
 
 
 class Env:
-    """main() against temp dirs: a session with no accounts, a stubbed bank and issue board."""
+    """main() against temp dirs: one account with nothing stored, a stubbed bank and
+    issue board."""
 
     def __init__(self, d):
         d = Path(d)
@@ -25,10 +26,12 @@ class Env:
         sf.SEC, sf.OUTDIR, sf.DERIVED = d, d / "out", d / "swedbank.json"
         sf.env = lambda: {}
         sf.token = lambda cfg: "JWT"
-        sf.api = lambda *a, **k: {"status": "AUTHORIZED", "access": {"valid_until": self.valid}}
+        sf.api = lambda *a, **k: {"status": "AUTHORIZED", "access": {"valid_until": self.valid},
+                                    "transactions": []}
         sf.derive = lambda *a: {"n_txns": 0, "period": {"from": None, "to": None}}
         sf.urllib.request.urlopen = self.urlopen
-        (d / "enablebanking_session.json").write_text('{"session_id": "s", "accounts": []}')
+        (d / "enablebanking_session.json").write_text(json.dumps({"session_id": "s", "accounts": [
+            {"uid": "a", "product": "a", "account_id": {"iban": "SE0001"}}]}))
         self.state = d / "enablebanking_expiry_issue.json"
 
     def urlopen(self, req, timeout=None):

@@ -461,6 +461,12 @@ def main():
 
     OUTDIR.mkdir(parents=True, exist_ok=True)
     accounts = sess.get("accounts") or []
+    # With no accounts the loop below never runs, so nothing FAILS and the hollow-run guard after it
+    # cannot fire: the artifact would be rewritten with zero transactions at exit 0.
+    if not accounts:
+        errlog.err(f"swedbank: session {sess['session_id']} is AUTHORIZED but lists no accounts — "
+                   f"artifact left untouched rather than rewritten with nothing")
+        return 1
     store, added_total, fetched_total, failed = {}, 0, 0, []
     for acct in accounts:
         sl, uid = slug(acct), acct["uid"]

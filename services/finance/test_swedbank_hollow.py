@@ -133,6 +133,10 @@ def test_all_raise(d):
     assert_untouched(Env(d, {"a": [r]}, {"a": OSError("down"), "b": OSError("down")}).run(), 0)
 
 
+def test_session_without_accounts(d):
+    assert_untouched(Env(d, {}, {}).run(), 0)
+
+
 if __name__ == "__main__":
     for t in [v for k, v in list(globals().items()) if k.startswith("test_")]:
         with tempfile.TemporaryDirectory() as d:
