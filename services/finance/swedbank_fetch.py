@@ -446,13 +446,27 @@ def main():
     # fetched is not a failed run.
     valid = (s.get("access") or {}).get("valid_until", "")
     if valid:
-        left = (datetime.fromisoformat(valid.replace("Z", "+00:00")).date() - date.today()).days
-        if left < 21:
-            errlog.err(f"swedbank: consent expires in {left} days ({valid[:10]}) — re-auth needs "
-                       f"BankID in a browser, and the lane goes silent the moment it lapses. "
-                       f"To renew: {REAUTH}")
-            if not dry:
-                file_expiry_issue(valid, left)
+        try:
+            left = (datetime.fromisoformat(valid.replace("Z", "+00:00")).date() - date.today()).days
+        except ValueError as exc:
+            # A valid_until this cannot read is the SAME ignorance as the arm below, and it must
+            # cost the same. It did not: every other step of this notice is already built not to
+            # cost the fetch (file_expiry_issue "never raises: the notice must not cost the fetch",
+            # and the exit code is deliberately untouched), but the parse feeding them ran bare, so
+            # a reworded stamp from the bank killed the run here -- before one account was read,
+            # with no artifact written and nothing in the message naming the consent. The lane
+            # would then have died every day while the bank's rolling 90-day window kept moving,
+            # which is the loss this service exists to outrun.
+            errlog.err(f"swedbank: session {sess['session_id']} is AUTHORIZED but its access "
+                       f"carries valid_until {valid!r}, which is not a date — the expiry cannot be "
+                       f"checked, so no re-auth lead is being given", exc)
+        else:
+            if left < 21:
+                errlog.err(f"swedbank: consent expires in {left} days ({valid[:10]}) — re-auth needs "
+                           f"BankID in a browser, and the lane goes silent the moment it lapses. "
+                           f"To renew: {REAUTH}")
+                if not dry:
+                    file_expiry_issue(valid, left)
     else:
         # The other arm of the same silence: with no valid_until there is no countdown at all, so
         # the only record of the deadline is this file's docstring, which nothing reads either.

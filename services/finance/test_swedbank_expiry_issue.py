@@ -33,6 +33,7 @@ class Env:
         (d / "enablebanking_session.json").write_text(json.dumps({"session_id": "s", "accounts": [
             {"uid": "a", "product": "a", "account_id": {"iban": "SE0001"}}]}))
         self.state = d / "enablebanking_expiry_issue.json"
+        self.derived = sf.DERIVED
 
     def urlopen(self, req, timeout=None):
         assert req.full_url == sf.ISSUES_API and timeout == 20
@@ -84,8 +85,27 @@ def test_torn_state_still_files(d):
     assert len(e.posts) == 1 and json.loads(e.state.read_text())["issue"] == "i-1"
 
 
+def test_unreadable_valid_until_still_fetches(d):
+    """A valid_until the parser cannot read is the same ignorance as none at all, so it costs the
+    same: an err naming the value, no issue (no `left` to put in one), and the fetch still runs."""
+    e = Env(d)
+    out = e.run("21 March 2027")                 # the bank wording it in prose, not ISO
+    assert "<3>" in out and "'21 March 2027', which is not a date" in out, out
+    assert not e.posts and not e.state.exists(), e.posts
+    assert "fetched" in out and e.derived.exists(), out
+
+
+def test_no_valid_until_still_fetches(d):
+    """The sibling arm, pinned: absent and unreadable must end the same way."""
+    e = Env(d)
+    out = e.run("")
+    assert "<3>" in out and "carries no valid_until" in out, out
+    assert not e.posts and "fetched" in out and e.derived.exists(), out
+
+
 if __name__ == "__main__":
-    for t in (test_once_per_consent, test_failed_post_is_retried, test_torn_state_still_files):
+    for t in (test_once_per_consent, test_failed_post_is_retried, test_torn_state_still_files,
+              test_unreadable_valid_until_still_fetches, test_no_valid_until_still_fetches):
         with tempfile.TemporaryDirectory() as d:
             t(d)
     print("swedbank_expiry_issue: ok")
