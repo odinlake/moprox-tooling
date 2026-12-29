@@ -171,6 +171,14 @@
    "note": "Newest day the HSBC current-account archive covers, statement PDF or CSV export (both are named for their period; finance/hsbc.py builds finance/hsbc.json from them). 70 days on purpose: HSBC's online export reaches back only about 90 days (the 2026-12-14 export began 2026-09-14), so an upload missed for longer than that can only be recovered from monthly statement PDFs. The breach means: ask the operator for a fresh export, one file, from online banking, Search and filter, Download."
   },
   {
+   "name": "statements-swedbank",
+   "kind": "jsonl_newest",
+   "glob": "~/projects/private-data/statements/swedbank/*.jsonl",
+   "field": "booking_date",
+   "max_age_h": 720,
+   "note": "Newest day any of the Swedbank account stores holds a booked transaction for. booking_date is the bank's own and swedbank-fetch writes only rows the bank returned, so there is no collector-made row and no `require`. A breach cannot tell \"no account was used for 30 days\" from \"swedbank-fetch runs and brings nothing back\" (a lapsed BankID consent, or a 200 with no rows, which exits 0 and restamps finance/swedbank.json). So first read swedbank-fetch.service's journal: the per-account `fetched N` lines and the consent line. The bank serves a rolling 90 days, so a breach at 30 leaves about 60 to fix it before rows are lost for good.\n\n720 h = 30 d: the widest gap between booking days in the calibration was under three weeks, plus a day for the next fetch (details in moprox-memory/swedbank-lane-has-no-data-freshness-check). Not json_stamp on finance/swedbank.json `generated`: that is stamped by every run that does not fail outright, an empty one included, so it dates the cron and not the data."
+  },
+  {
    "name": "amex-alerts-arriving",
    "kind": "jsonl_newest",
    "glob": "~/projects/private-data/notifications/notif-*.jsonl",
