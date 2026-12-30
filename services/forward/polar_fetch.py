@@ -288,7 +288,33 @@ def caveat(kind, label, ath=None):
     return CAVEAT[kind] % {"sport": label, "lt1": ath.lt1_hr, "lt2": ath.lt2_hr, "max": ath.max_hr,
                            "phys_from": phys_from}
 
-def post_session(ex, hr, wb=None):
+def strap_check(ex, hr):
+    """Put this session on the strap's battery clock; return the line coach must relay, or "".
+
+    Called from main() for EVERY ingested exercise, ahead of the posting gates: the clock counts
+    use, and whether a session is worth a post says nothing about whether it drained the cell. Run
+    from inside post_session, MIN_HR_SECONDS and FRESH_WINDOW_H silently set the clock's denominator
+    (moprox-memory/strap-clock-fed-by-the-posting-gate.md).
+
+    A session with no HR at all is left out: whether it drains the cell is not known, and an empty
+    trace is not a clean one. The gate in main() is what reports it."""
+    if not hr:
+        return ""
+    # A dropout second is not physiology, and coach must not fit a curve through it or explain it as
+    # fatigue. See services/training/strap_health.py for what the trace can and cannot show (it
+    # detects the failure; it does not promise to predict it). It needs the sport because it only
+    # judges a run.
+    try:
+        _, level, msg = strap_health.record(ex.get("start_time") or "", hr, sport.ex_label(ex))
+        if level != "ok":
+            return ("\n\nSTRAP HEALTH (%s): %s\nSay this to Mikael IN THE POST — one clear "
+                    "line, at the top if the level is 'replace', and do NOT read the affected "
+                    "seconds as physiology.\n" % (level.upper(), msg))
+    except Exception as e:
+        errlog.err("polar_fetch: strap health check", e)     # never blocks the session read
+    return ""
+
+def post_session(ex, hr, wb=None, strap_line=""):
     """A new workout came in. Coach OWNS the post: it builds its OWN light-mode chart and sends ONE
     Telegram message — the chart with the read written into its caption (its firm standing rule; no
     separate chart, no separate text). The pipeline no longer draws a chart or sends any commentary
@@ -317,19 +343,6 @@ def post_session(ex, hr, wb=None):
             tg.send("Got %.0f min %s session. Pinging coach…" % (dur_min, name), agent="polar")
     except Exception as e:
         print("polar: receipt failed (continuing to coach): %s" % e)
-    # Strap health before the read: a dropout second is not physiology, and coach must not fit a
-    # curve through it or explain it as fatigue. See services/training/strap_health.py for what the
-    # trace can and cannot show (it detects the failure; it does not promise to predict it) — it
-    # needs the sport because it only judges a run, so `_srec` comes back None for a ride or a lift.
-    strap_line = ""
-    try:
-        _srec, _slevel, _smsg = strap_health.record(ex.get("start_time") or "", hr, sport.ex_label(ex))
-        if _slevel != "ok":
-            strap_line = ("\n\nSTRAP HEALTH (%s): %s\nSay this to Mikael IN THE POST — one clear "
-                          "line, at the top if the level is 'replace', and do NOT read the affected "
-                          "seconds as physiology.\n" % (_slevel.upper(), _smsg))
-    except Exception as e:
-        errlog.err("polar_fetch: strap health check", e)     # never blocks the session read
     res = analyse_safe(clean, dur_min, ATH, ex.get("sport") or "")
     cls = res["classification"]; m5 = res.get("five_min_max")
     fid = re.sub(r"[^A-Za-z0-9_-]", "_", str(ex.get("id") or ex.get("start_time", "ex"))[:40])
@@ -345,7 +358,7 @@ def post_session(ex, hr, wb=None):
                "five_min_max": round(float(m5)) if m5 == m5 else None,
                "above_lt2": bool(cls.above_lt2), "clamp": bool(cls.hr_clamp_suspected)}
     # Join the Wattbike pull started back in main(). It has been running in parallel through the
-    # receipt, the strap check and the analysis, so by now it has usually already landed and this
+    # strap check, the receipt and the analysis, so by now it has usually already landed and this
     # costs nothing. Bounded either way: if the Hub is being slow, coach goes ahead without it
     # rather than sitting on a finished read (operator, 2026-09-25). Returns "" for a non-ride.
     wb_line = wattbike.join_line(wb)
@@ -400,6 +413,7 @@ def main():
         # regardless, and the fetcher skips what it already holds.
         wb = wattbike.start() if sport_kind(ex) == "ride" else None
         hr = hr_from(ex); store_raw(ex, hr)
+        strap_line = strap_check(ex, hr)     # before the gates: they decide posting, not use
         mins = len(hr) / 60.0
         # seen is added at each TERMINAL outcome only. It used to be set next to store_raw, above,
         # which meant a workout whose post threw was recorded as handled and never retried or
@@ -435,7 +449,7 @@ def main():
             print("polar: %s stored (backfill) — not posting" % eid)
             seen.add(eid); continue
         try:
-            cat = post_session(ex, hr, wb); posted += 1
+            cat = post_session(ex, hr, wb, strap_line); posted += 1
             print("polar: POSTED %s (%s, %s, %.0f min)" % (eid, ex.get("sport"), cat, mins))
             seen.add(eid)
         except Exception as e:

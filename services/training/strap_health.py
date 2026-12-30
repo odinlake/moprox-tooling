@@ -28,8 +28,9 @@ WHAT THE TRACE CAN AND CANNOT SHOW (measured over 115 sessions, 2026-02-26..2026
 
 THE PREDICTOR THAT ACTUALLY WORKS IS USE, NOT SIGNAL
   H10 battery life is ~400 h. This estate knows every session's duration, so hours-since-change is
-  exact and cheap. The catch is that the sensor keeps draining while clipped to a damp strap, so
-  drain hours >> session hours: Polar's own advice is to detach it after every session. When hours
+  exact and cheap (polar_fetch records every ingested session that carries HR, before and
+  regardless of coach's posting gates). The catch is that the sensor keeps draining while clipped to
+  a damp strap, so drain hours >> session hours: Polar's own advice is to detach it after every session. When hours
   since the last change are far below 400 and the battery is dying anyway, that IS the finding —
   it says the sensor is being left attached, which is fixable.
 
@@ -311,8 +312,10 @@ def _append(row):
 def record(date, values, sport_label):
     """Analyse a session, append it to the log (idempotent per date), and return (rec, level, msg).
 
-    `rec` is None when the session was NOT analysed, and only a `run` is. Every threshold above was
-    measured over 115 all-treadmill sessions, and `jumps5` turns out to be determined by the SPORT
+    `rec` is None when the session was NOT analysed, and only a `run` is, and only one that reaches
+    the steady window (STEADY[0]): a shorter one goes on the clock unscored, because as an analysed
+    row it would read as a clean strap and take the date's one analysed slot from the real run.
+    Every threshold above was measured over 115 all-treadmill sessions, and `jumps5` turns out to be determined by the SPORT
     rather than by the strap: on strength work it fires in 12 of 14 sessions against the docstring's
     1-in-115, the split is total within the same day on the same strap at the same charge (11/11
     strength vs 0/11 cardio over the 11 paired dates), and `repeat_pct` separates disjointly. A
@@ -330,21 +333,24 @@ def record(date, values, sport_label):
     recs = load_log()
     kind = sport.kind(sport_label)
     rec = None
-    if kind == CALIBRATED:
+    if kind == CALIBRATED and len(values) >= STEADY[0]:
         rec = analyse(values); rec["date"] = date[:10]
         if not any(analysed(r) and r.get("date") == rec["date"] for r in recs):
             _append(rec); recs.append(rec)
     else:
-        # NOT scored — the thresholds are run-calibrated — but it drained the same cell, and
-        # hours_since_change is the one predictor this module says actually works. So the clock
+        # NOT scored — the thresholds are run-calibrated and need the steady window — but it
+        # drained the same cell, and hours_since_change is the one predictor this module says actually works. So the clock
         # gets it without the analysis. Deduped on the whole row: a replay is idempotent, and a
         # second session of the same kind on one day is still a second session on the clock.
         row = {"date": date[:10], "minutes": round(len(values) / 60.0, 1), "sport": kind}
         if row not in recs:
             _append(row); recs.append(row)
-        print("strap: %s not analysed — %r is a %s session and every threshold here is %s-calibrated;"
+        why = ("the run ends before the steady window at %d s" % STEADY[0] if kind == CALIBRATED else
+               "%r is a %s session and every threshold here is %s-calibrated"
+               % (sport_label, kind, CALIBRATED))
+        print("strap: %s not analysed — %s;"
               " its %.1f min go on the battery clock, verdict stands on the %d session(s) measured"
-              % (date[:10], sport_label, kind, CALIBRATED, row["minutes"],
+              % (date[:10], why, row["minutes"],
                  sum(1 for r in recs if analysed(r))))
     changes = json.loads(BATTERY.read_text()) if BATTERY.exists() else []
     level, msg = verdict(recs, changes)
