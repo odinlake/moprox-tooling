@@ -1,0 +1,30 @@
+# One reopened MX Axis Mundi chat (instance = the dead chat's transcript id). Enabled and started by
+# axis-reopen.py after an outage the Axis server could not bridge; stopped by `axis-reopen.py reap`
+# once idle. Runs outside moprox-axis.service on purpose: an Axis restart must not take it down.
+[Unit]
+Description=Reopened MX Axis Mundi chat %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mikael
+Environment=HOME=/home/mikael
+Environment=PATH=/home/mikael/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=AGENT_ID=axis
+EnvironmentFile=-/home/mikael/.config/claude-dev/agent.env
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+WorkingDirectory=/home/mikael/projects/private-data/agents/axis
+ExecStartPre=/usr/local/bin/moprox-creds-check --gate
+ExecStartPre=/bin/sh -c 'n=0; until curl -sS --max-time 5 -o /dev/null https://api.anthropic.com/ 2>/dev/null; do n=$((n+1)); [ "$n" -ge 30 ] && echo "moprox-axis-chat@%i: no egress to api.anthropic.com after ~60s" >&2 && exit 1; sleep 2; done'
+# The TUI's redraws are not worth keeping: the transcript is the record.
+ExecStart=/usr/bin/script -qfec "/usr/local/bin/moprox-axis-chat-launch %i" /dev/null
+StandardOutput=null
+TimeoutStartSec=120
+Restart=always
+RestartSec=30
+RestartSteps=4
+RestartMaxDelaySec=600
+
+[Install]
+WantedBy=multi-user.target

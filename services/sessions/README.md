@@ -21,6 +21,18 @@ SERVER in `private-data/agents/axis`, so each "new session" started on it from t
 short-lived chat with dev-level estate context and tools. Archive a chat in the app when its topic is
 done; transcripts stay searchable with `thread-search`. Unit header has the details.
 
+**Axis chats and restarts.** A restarted Axis server brings its chats back by itself, but only within
+about 4 h of the stop. After a longer outage it registers a new environment and every chat that was
+open is dead in the app ("The environment for this session was deleted"). `axis-reopen.py` covers
+that: it records the open chats hourly and at stop, and at each Axis start, if the environment
+changed, reopens up to 6 chats used in the last 21 days as their own sessions
+(`moprox-axis-chat@<id>.service`, shown in the app as "<title> (reopened)") and posts one #axis
+message listing them. Reopened chats are stopped after 14 idle days. By hand:
+`python3 /opt/moprox-tooling/services/sessions/axis-reopen.py open <id or title words>` / `list`.
+Install: `install -m 0755 services/sessions/axis-chat-launch.sh /usr/local/bin/moprox-axis-chat-launch`,
+copy `moprox-axis-chat@.service`, `moprox-axis-reopen.service`, `moprox-axis.service` and
+`moprox-axis-count.service` to `/etc/systemd/system/`, `systemctl daemon-reload`.
+
 **Status: LIVE on claude-dev since 2026-06-29** (the dev trio), **coach since 2026-09-08.**
 
 ## Install / enable (on claude-dev, as root)

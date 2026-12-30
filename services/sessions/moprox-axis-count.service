@@ -8,3 +8,7 @@ Type=oneshot
 User=mikael
 Environment=HOME=/home/mikael
 ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/sessions/axis-count.py
+# Same hourly beat: record which chats are open (what axis-reopen.py reopens after a long outage,
+# including a power loss that runs no ExecStop) and stop reopened chats that have gone idle.
+ExecStart=-/usr/bin/python3 /opt/moprox-tooling/services/sessions/axis-reopen.py snapshot
+ExecStart=-/usr/bin/python3 /opt/moprox-tooling/services/sessions/axis-reopen.py reap

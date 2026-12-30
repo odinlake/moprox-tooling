@@ -1,0 +1,10 @@
+# Started by moprox-axis.service each time the Axis server starts: reopens the chats that were open
+# if the server came back on a new environment (axis-reopen.py has the why).
+[Unit]
+Description=Reopen MX Axis Mundi chats lost to a long outage
+
+[Service]
+Type=oneshot
+User=mikael
+Environment=HOME=/home/mikael
+ExecStart=/usr/bin/python3 /opt/moprox-tooling/services/sessions/axis-reopen.py check
