@@ -52,3 +52,29 @@ def test_flatten_says_nothing_about_a_clean_transcript():
         with contextlib.redirect_stderr(buf):
             assert a.flatten(p) is not None
         assert records(buf) == []
+
+
+def test_a_pruned_source_still_counts_until_its_md_is_gone():
+    with tempfile.TemporaryDirectory() as d:
+        projects, out = os.path.join(d, "projects"), os.path.join(d, "threads")
+        os.makedirs(os.path.join(projects, "p"))
+        src, md = os.path.join(projects, "p", "s1.jsonl"), os.path.join(out, "p", "s1.md")
+        open(src, "w").write(TURN + "\n")
+        saved = a.PROJECTS, a.OUT, a.MANIFEST, a.canary
+        a.PROJECTS, a.OUT, a.MANIFEST, a.canary = projects, out, os.path.join(out, "manifest.json"), lambda: None
+
+        def run():
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                a.main()
+            return (buf.getvalue().split(" ->")[0],
+                    [(e["key"], e["path"]) for e in json.load(open(os.path.join(out, "index.json")))],
+                    list(json.load(open(a.MANIFEST))))
+        try:
+            assert run() == ("archived 1 sessions (1 (re)written)", [("p/s1", md)], ["p/s1"])
+            os.unlink(src)                                 # Claude Code's cleanup
+            assert run() == ("archived 1 sessions (0 (re)written)", [("p/s1", md)], ["p/s1"])
+            os.unlink(md)
+            assert run() == ("archived 0 sessions (0 (re)written)", [], [])
+        finally:
+            a.PROJECTS, a.OUT, a.MANIFEST, a.canary = saved

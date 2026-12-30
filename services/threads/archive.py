@@ -78,8 +78,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     try: manifest = json.load(open(MANIFEST))
     except Exception: manifest = {}
-    index = []
-    archived = changed = 0
+    changed = 0
     paths = sorted(glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")))
     for path in paths:
         proj = os.path.basename(os.path.dirname(path))
@@ -112,12 +111,19 @@ def main():
                 open(dst, "w", encoding="utf-8").write(header + "\n".join(lines) + "\n")
                 manifest[key] = {"sig": sig, **meta}
                 changed += 1
-        if key in manifest:
-            index.append({"key": key, "path": dst, **{k: manifest[key].get(k) for k in ("title","start","end","n_user","n_assistant","cwd")}})
-            archived += 1
+    # Count what the archive HOLDS, not which sources still exist: Claude Code prunes the source, and
+    # the .md outliving it is the point. An entry whose .md is gone is dropped from the manifest too
+    # (if its source still exists, the next pass rewrites it).
+    index = []
+    for key in list(manifest):
+        dst = os.path.join(OUT, key + ".md")
+        if not os.path.exists(dst):
+            del manifest[key]
+            continue
+        index.append({"key": key, "path": dst, **{k: manifest[key].get(k) for k in ("title","start","end","n_user","n_assistant","cwd")}})
     json.dump(manifest, open(MANIFEST, "w"), indent=0)
     json.dump(sorted(index, key=lambda x: x.get("end") or "", reverse=True), open(os.path.join(OUT, "index.json"), "w"), indent=0)
-    print(f"archived {archived} sessions ({changed} (re)written) -> {OUT}")
+    print(f"archived {len(index)} sessions ({changed} (re)written) -> {OUT}")
     canary()
 
 def canary():
