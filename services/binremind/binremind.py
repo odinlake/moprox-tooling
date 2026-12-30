@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """binremind: at 18:30 UK time, tell the operator on Telegram which bins go out tomorrow.
 
+RETIRED 2026-12-30, at the end of the operator's 2026-11-15 ask: the units were removed from
+claude-dev and nothing runs this. To resume: move END, push, then run services/binremind/install.sh.
+
 Source: the "Bin calendar" in his Google Calendar, an ICS subscription of the Croft Road council
 collection schedule. Google refreshes the feed itself; we re-read it every run, so a changed date
 (bank holidays) is picked up without any state.
 
 Operator ask (2026-11-15): monitor until the end of 2026, notify tersely the evening before.
-After END the run does nothing (the timer can then be removed).
+After END the run does nothing.
 """
 import datetime, os, sys
 from pathlib import Path

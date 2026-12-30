@@ -1,3 +1,6 @@
+# RETIRED 2026-12-30, at the end of the operator's 2026-11-15 ask: not installed on claude-dev.
+# To resume: move END in binremind.py, push, then run services/binremind/install.sh.
+#
 # 18:30 UK time daily. Not Persistent: a reminder replayed at boot the next morning is useless.
 # The script stops reminding after 2026-12-31 (operator asked "until end of this year").
 [Unit]
