@@ -93,7 +93,16 @@ def main():
         dst = os.path.join(OUT, proj, sess + ".md")
         fresh = manifest.get(key, {}).get("sig") != sig or not os.path.exists(dst)
         if fresh:
-            res = flatten(path)
+            # The stat above concedes this path can vanish under us, and flatten() then OPENS it:
+            # a transcript Claude Code pruned in that window killed the whole pass at the open
+            # instead of costing one session. Same race, same directory, same input as topics.py
+            # days_of(), which it cost a run on 2026-12-23 (77ebfa3b, i-20261223-204550). Guarded
+            # with the stat's denominator, so one lost transcript is a warning and losing every
+            # one is still err.
+            try: res = flatten(path)
+            except OSError as _e:
+                errlog.skip("archive.py: read", _e, total=len(paths))
+                continue
             if res:
                 meta, lines = res
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
