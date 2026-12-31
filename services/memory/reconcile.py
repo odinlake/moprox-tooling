@@ -9,7 +9,8 @@ itself — and does the housekeeping the agents shouldn't fight over:
   * provenance-preserving merge  — `agents:` lists only ever GROW (never lose who learned a fact)
   * supersession + TTL           — superseded / expired facts move to archive/ (kept, not deleted)
   * stable, budgeted hot index   — MEMORY.md indexes the `high` tier and nothing else, ordered
-                                   stably (alpha within scope) and capped in size. The tier is
+                                   stably (alpha within scope), its fact rows capped in size
+                                   (headings and footers are not charged). The tier is
                                    indexed WHOLE, cheapest row first; if it does not fit the
                                    budget, the facts left out are named at err. normal/low facts
                                    are never indexed (one footer line counts them), so membership
@@ -32,7 +33,7 @@ _sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1] / "lib"))
 import errlog  # noqa: E402  — no silent swallows; see services/lib/errlog.py
 
 MEMORY_DIR = os.environ.get("MEMORY_DIR", os.path.expanduser("~/projects/moprox-memory"))
-BUDGET_BYTES = int(os.environ.get("MEMORY_BUDGET", "16000"))  # ceiling on the always-loaded index; the high tier must fit under it
+BUDGET_BYTES = int(os.environ.get("MEMORY_BUDGET", "16000"))  # ceiling on the index's fact rows (structure is not charged); the high tier must fit under it
 CONFLICT_DAYS = 2
 DRY = "--dry-run" in sys.argv
 TODAY = datetime.date.fromisoformat(os.environ["TODAY"]) if os.environ.get("TODAY") else None
@@ -202,10 +203,11 @@ def main():
     # 10 min from 2026-12-15T22:02:50Z (monitoring/logscan-claude-dev-agent-memory-reconcile, 6
     # lines/h) asking someone to demote a fact or shorten a description to recover bytes that were
     # never spent. The same skew ranked the tier, so "cheapest row first" could drop a row that was
-    # not the most expensive one. Still uncharged: the 322 B of section headers, the do-not-hand-edit
-    # comment and the footers, which belong to the index and not to any row, so the written file is
-    # 16072 B against a 16000 B ceiling. That gap is older than this fix and unchanged by it -- the
-    # proxy's over-count was hiding it -- and which way it should go is i-20261231-173947.
+    # not the most expensive one.
+    # The budget is on the fact ROWS. The index's own structure (heading, do-not-hand-edit comment,
+    # scope headers, footers; 322 B on 2026-12-31) is deliberately not charged: it is near-constant and
+    # no curator can act on it, so the written file is that much larger than `used`. Decided in
+    # i-20261231-173947.
     def line_cost(f): return len(row(f).encode("utf-8")) + 1   # as written, plus its newline
     def is_high(f): return TIER.get(f["salience"], 2) == TIER["high"]
     # `high` means "every agent sees this at session start", so the tier is admitted whole and

@@ -22,7 +22,10 @@ external service, no per-write LLM pass).
 
 ## The four design choices worth knowing (from the 2026 best-practice review)
 1. **Bound the HOT set, not total memory.** `MEMORY.md` is the index of the `high` tier and nothing
-   else, capped at `MEMORY_BUDGET` (16000 B). `high` means "every agent sees this at session start",
+   else, its fact rows capped at `MEMORY_BUDGET` (16000 B). The budget counts the rows exactly as
+   written (UTF-8 bytes, newline included). The index's own structure (heading, comment, scope
+   headers, footers; 322 B on 2026-12-31) is outside it, so the file is a few hundred bytes larger
+   than the figure in the summary line. `high` means "every agent sees this at session start",
    so the tier is indexed whole, cheapest row first (name as tie-break), with no incumbency and no
    recency. The budget is a ceiling above the tier, not a ranking among its facts. If the tier ever
    exceeds it, the most expensive rows are left out, the summary line names them
