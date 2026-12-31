@@ -257,9 +257,18 @@ def review_text(art, st, call=None):
     """The article body, or None. One try. For The Economist none at all inside the block back-off.
 
     Every way of coming back empty says so: until 2026-12-14 a short or bot-check-bodied response
-    returned None with no line and no back-off, so "no text" and "never tried" looked the same."""
+    returned None with no line and no back-off, and until 2026-12-31 the back-off arm itself
+    returned None in silence, so "no text" and "never tried" looked the same."""
     eco = art.get("source", "economist") == "economist"
     if eco and _now() < st.get("blocked_until", 0):
+        # Name the article this cost. blocked() speaks once, when the block is DETECTED; every
+        # later article in that window -- and every article of a run that began inside a window
+        # armed by an earlier run -- reached judge() with text=false and nothing anywhere said the
+        # body was never requested. Measured on bookscout.service 2026-12-17..12-31: 15 economist
+        # articles judged without text against 5 block lines, and on 2 of the 7 runs (12-18 x3,
+        # 12-24 x1) the journal carried no block line at all.
+        print("economist text not fetched for %s: %.1f h of DataDome back-off left"
+              % (art["url"], (st["blocked_until"] - _now()) / 3600.0), flush=True)
         return None
     if call is None:
         import webscout
