@@ -20,6 +20,7 @@ if [ -n "$new" ] && [ -s "$PROJ/$new.jsonl" ]; then
 fi
 # No fork yet, or the fork never wrote a transcript (a failed first start): fork again.
 [ -s "$PROJ/$id.jsonl" ] || { echo "<3>axis-chat-launch: transcript $PROJ/$id.jsonl is missing" >&2; exit 1; }
-new=$(uuidgen)
+# From the kernel, not uuidgen: that is a separate package, and where it is missing an empty id was saved.
+new=$(cat /proc/sys/kernel/random/uuid) && [ -n "$new" ] || { echo "<3>axis-chat-launch: no uuid for the fork of $id" >&2; exit 1; }
 printf '%s\n' "$new" > "$D/$id.session"
 exec "$CLAUDE" --remote-control "$name" --permission-mode bypassPermissions --resume "$id" --fork-session --session-id "$new"
