@@ -41,7 +41,15 @@ def main():
         lines = fetch({"startcursor": cur} if cur else {"lastentries": 500})
     except urllib.error.HTTPError as e:
         if e.code == 403:
-            errlog.warn("token lacks Sys.Syslog on /nodes/%s; Proxmox host changes are NOT recorded" % NODE)
+            # Say what the server said. PVE puts the refused path and privilege in the HTTP reason
+            # ("Permission check failed (/nodes/moprox, Sys.Syslog)"), and this arm used to discard
+            # it and assert `token lacks Sys.Syslog` instead -- an attribution nothing in the
+            # process had checked. It is right today, and it is the wrong sentence the moment the
+            # README's grant has been run and a 403 still arrives (the token ACL line missed,
+            # privilege separation, a privilege other than Sys.Syslog), because it sends the
+            # operator back to redo exactly what they just did.
+            errlog.warn("the PVE journal on /nodes/%s was refused; Proxmox host changes are NOT "
+                        "recorded -- services/audit/README.md has the grant" % NODE, e)
             return
         raise
     # The API returns the cursor as the first and last lines ("-- cursor: ..."); the rest are log lines.
