@@ -189,7 +189,24 @@ def main():
                 open(os.path.join(MEMORY_DIR, fct["file"]), "w", encoding="utf-8").write(new)
 
     # 6) build the stable, budgeted, scoped index
-    def line_cost(f): return 80 + len(f["desc"])
+    def glyphs(f): return "".join(GLYPH.get(a, "") for a in f["agents"]) or "·"
+    def row(f): return f"- [{f['name']}]({f['file']}) — {f['desc']} {glyphs(f)}".rstrip()
+    # Cost the row that is actually written, not a stand-in for it. Until 2026-12-31 this was
+    # `80 + len(desc)`: a flat 80 for a per-row overhead that is really `18 + 2*len(name)` (the slug
+    # is paid TWICE, in the link text and in the filename) plus the em-dash and glyphs, and a
+    # CHARACTER count for a budget declared in bytes. On the live store both errors run one way, and
+    # most slugs are shorter than the constant assumes: 53 high facts measured 16452 B by the proxy
+    # against 15750 B as written, so the tier was declared 452 B over a 16000 B budget while fitting
+    # it with 250 B to spare. The cost: `on-demand-tools-need-a-canary` -- a fact whose whole point
+    # is that every session should see it -- was left out of MEMORY.md, and claude-dev erred every
+    # 10 min from 2026-12-15T22:02:50Z (monitoring/logscan-claude-dev-agent-memory-reconcile, 6
+    # lines/h) asking someone to demote a fact or shorten a description to recover bytes that were
+    # never spent. The same skew ranked the tier, so "cheapest row first" could drop a row that was
+    # not the most expensive one. Still uncharged: the 322 B of section headers, the do-not-hand-edit
+    # comment and the footers, which belong to the index and not to any row, so the written file is
+    # 16072 B against a 16000 B ceiling. That gap is older than this fix and unchanged by it -- the
+    # proxy's over-count was hiding it -- and which way it should go is i-20261231-173947.
+    def line_cost(f): return len(row(f).encode("utf-8")) + 1   # as written, plus its newline
     def is_high(f): return TIER.get(f["salience"], 2) == TIER["high"]
     # `high` means "every agent sees this at session start", so the tier is admitted whole and
     # neither incumbency nor recency ranks inside it: "was here first" froze the index for 55 days
@@ -212,7 +229,6 @@ def main():
     dropped_high = [f for f in high if f["name"] not in hotset]
 
     # group hot by scope, stable alpha order within a scope (quiet diffs -> prompt-cache friendly)
-    def glyphs(f): return "".join(GLYPH.get(a, "") for a in f["agents"]) or "·"
     scopes = {}
     for f in facts.values():
         if f["name"] in hotset: scopes.setdefault(f["scope"], []).append(f)
@@ -223,7 +239,7 @@ def main():
         if sc not in scopes: continue
         out.append(f"## {'Global' if sc=='global' else sc}")
         for f in sorted(scopes[sc], key=lambda x: x["name"]):
-            out.append(f"- [{f['name']}]({f['file']}) — {f['desc']} {glyphs(f)}".rstrip())
+            out.append(row(f))
         out.append("")
     if dropped_high:
         # A high fact the budget refused is cold too, so the footer below would count it as one of

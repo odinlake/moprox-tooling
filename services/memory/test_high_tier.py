@@ -68,12 +68,14 @@ def run(d, budget=None, dry=False):
     return r, rows, errs
 
 
-# --- arm A: three high incumbents hold 640 of 650 B; a newer-or-not 80 B high fact is planted.
-#     Tier is 720 B, so one row must go: the longest, and never the probe.
+# --- arm A: three high incumbents hold 490 of 500 B; a newer-or-not 28 B high fact is planted.
+#     Tier is 518 B, so one row must go: the longest, and never the probe.
+#     Every figure here is the row AS WRITTEN, in bytes -- `- [name](name.md) — <desc> <glyphs>` and
+#     its newline -- because that is what the budget now counts (reconcile.py line_cost/row).
 A = {"inc-a": ("high", 100, "2026-12-01"), "inc-b": ("high", 100, "2026-12-01"),
      "inc-long": ("high", 200, "2026-12-01"), "probe": ("high", 0, "2026-01-01")}
 INC = ["inc-a", "inc-b", "inc-long"]
-r, rows, errs = run(store(A, hot=INC), budget=650)
+r, rows, errs = run(store(A, hot=INC), budget=500)
 case("A: exit status 0 on overflow", r.returncode, 0)
 case("A: probe admitted past the incumbents; longest row is the one lost", rows, ["inc-a", "inc-b", "probe"])
 case("A: summary names the dropped high fact",
@@ -81,32 +83,32 @@ case("A: summary names the dropped high fact",
 case("A: exactly one err line", len(errs), 1)
 e = errs[0] if errs else ""
 case("A: err names the fact, its cost, the tier's bytes and the budget",
-     ("inc-long (280 B)" in e, "4 high facts need 720 B" in e, "MEMORY_BUDGET is 650 B" in e),
+     ("inc-long (234 B)" in e, "4 high facts need 518 B" in e, "MEMORY_BUDGET is 500 B" in e),
      (True, True, True))
 case("A: err names no fact that is indexed", [n for n in ("inc-a", "inc-b", "probe") if n in e], [])
 case("A: err says what to do",
      "Demote one out of high or shorten a description; do not just raise MEMORY_BUDGET" in e, True)
 
 # --- the same store with no state file, and with the state file naming the loser: same index
-_, rows_nostate, _ = run(store(A), budget=650)
+_, rows_nostate, _ = run(store(A), budget=500)
 case("A: no state file, same index", rows_nostate, rows)
-_, rows_other, _ = run(store(A, hot=["inc-long", "probe"]), budget=650)
+_, rows_other, _ = run(store(A, hot=["inc-long", "probe"]), budget=500)
 case("A: state file naming the longest row as hot, same index", rows_other, rows)
 
 # --- recency plays no part inside high: make the longest row the newest
 A2 = dict(A, **{"inc-long": ("high", 200, "2026-12-31")})
-_, rows_new, _ = run(store(A2, hot=INC), budget=650)
+_, rows_new, _ = run(store(A2, hot=INC), budget=500)
 case("A: longest row newest by last_used, still the one lost", rows_new, rows)
 
 # --- dry run: same report, nothing written
 d = store(A, hot=INC)
-r, rows, errs = run(d, budget=650, dry=True)
-case("dry-run: err line still emitted", (len(errs), "inc-long (280 B)" in (errs or [""])[0]), (1, True))
+r, rows, errs = run(d, budget=500, dry=True)
+case("dry-run: err line still emitted", (len(errs), "inc-long (234 B)" in (errs or [""])[0]), (1, True))
 case("dry-run: summary still names it", "1 high dropped: inc-long [dry-run]" in r.stdout, True)
 case("dry-run: MEMORY.md not written", rows, None)
 
 # --- the tier fits: whole tier indexed, nothing at err, summary says 0
-r, rows, errs = run(store(A, hot=INC), budget=720)
+r, rows, errs = run(store(A, hot=INC), budget=518)
 case("fits exactly: all four high rows indexed", rows, ["inc-a", "inc-b", "inc-long", "probe"])
 case("fits exactly: no err line", errs, [])
 case("fits exactly: summary says 0 high dropped", ", 0 high dropped\n" in r.stdout, True)
@@ -117,7 +119,7 @@ case("default budget: all four indexed, 0 dropped, no err",
 
 # --- equal cost inside high: name breaks the tie, whatever the state file says
 T = {"tie-a": ("high", 50, "2026-01-01"), "tie-b": ("high", 50, "2026-12-01")}
-r, rows, errs = run(store(T, hot=["tie-b"]), budget=200)
+r, rows, errs = run(store(T, hot=["tie-b"]), budget=100)
 case("tie: first by name kept, and the other named", (rows, "1 high dropped: tie-b" in r.stdout), (["tie-a"], True))
 
 # --- below high nothing is indexed: neither an incumbent named in a state file nor a newer fact,
@@ -129,7 +131,7 @@ case("normal: neither the state-file incumbent nor the newer fact is indexed", r
 case("normal: an unindexed normal fact is not reported as high or at err",
      (", 0 high dropped" in r.stdout, errs), (True, []))
 case("normal: summary counts high only as hot, the rest as cold",
-     "4 facts, 1 hot (90/250 B), 3 cold," in r.stdout, True)
+     "4 facts, 1 hot (34/250 B), 3 cold," in r.stdout, True)
 _, rows, _ = run(store(N), budget=250)
 case("normal: no state file, same index", rows, ["top"])
 
@@ -146,7 +148,7 @@ case("footer: one line, counts the unindexed facts, does not send the reader to 
 O = {"h-short": ("high", 20, "2026-01-01"), "h-long": ("high", 200, "2026-01-01"),
      "n-tiny": ("normal", 0, "2026-12-01")}
 d = store(O, hot=["n-tiny"])
-r, rows, errs = run(d, budget=200)                            # h-short 100 B, 100 B left, n-tiny 80 B
+r, rows, errs = run(d, budget=200)                            # h-short 52 B, 148 B left, n-tiny 30 B
 case("overflow: leftover bytes are not spent on a normal row",
      (rows, "1 high dropped: h-long" in r.stdout, len(errs)), (["h-short"], True, 1))
 # the err reaches the journal; the index itself must not pass a dropped high fact off as normal/low
