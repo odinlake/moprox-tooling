@@ -77,6 +77,10 @@ def parse(path):
         "last_used": meta.get("last_used", "").strip() or mtd.isoformat(),
         "ts": meta.get("ts", "").strip() or mtd.isoformat(),
         "_raw": txt,
+        # Where the frontmatter ends in _raw. Every field above was read from `fm` alone, and the
+        # provenance write-back below is the one thing that edits the file, so it needs the same
+        # span: see the comment at step 5.
+        "_fm_end": m.end(1),
     }
 
 def canon(e):
@@ -181,11 +185,28 @@ def main():
     # 5) write provenance back into fact files (only when agents list changed)
     for fct in facts.values():
         want = "agents: [%s]" % ", ".join(fct["agents"]) if fct["agents"] else None
-        if want and ("agents:" not in fct["_raw"] or sorted(fct["agents"]) and want not in fct["_raw"]):
+        # The FRONTMATTER is the fact's metadata and is the only part of the file this pass may
+        # touch; the body is the fact. Until 2027-01-01 both the test and the substitution ran over
+        # the whole file, and the substitution had no `count`, so a fact whose BODY carried an
+        # indented `agents:` line had that line rewritten as well. Five files in this store's
+        # history have carried one, the shape being an agent writing a fresh frontmatter block
+        # ABOVE the old one rather than replacing it, and it is not hypothetical: moprox-memory
+        # fb2092e (2026-10-09) moved retire-answered-forward-only.md's body copy from [analyst] to
+        # [analyst, steward] in lockstep with its frontmatter, and driving this file over that
+        # file's 2026-10-07 revision reproduces exactly that diff.
+        # The quiet arm is the worse one. When the body already reads what the frontmatter should,
+        # `want not in _raw` is FALSE and nothing is written at all, so the frontmatter -- the only
+        # copy parse() reads -- never gains the agent, against a docstring promising the list only
+        # ever grows. sudo-record-settles-a-remote-unit-removal.md at b0553f9 sat at
+        # `agents: [burndown]` with analyst and planner in the journal and this pass made no write
+        # and said nothing; the provenance came back only when the duplicate block was removed by
+        # hand the next day.
+        fm, rest = fct["_raw"][:fct["_fm_end"]], fct["_raw"][fct["_fm_end"]:]
+        if want and ("agents:" not in fm or sorted(fct["agents"]) and want not in fm):
             # consume the whole agents entry INCLUDING any block-style "- item" lines beneath it,
             # or replacing an inline list leaves orphaned "- one" lines behind (malformed YAML)
-            new = re.sub(r"(\n\s+)agents:[^\n]*(?:\n\s+-\s*[^\n]*)*", r"\g<1>" + want, fct["_raw"]) if "agents:" in fct["_raw"] \
-                  else re.sub(r"(\n\s+type:.*)", r"\1\n  " + want, fct["_raw"], count=1)
+            new = (re.sub(r"(\n\s+)agents:[^\n]*(?:\n\s+-\s*[^\n]*)*", r"\g<1>" + want, fm) if "agents:" in fm
+                   else re.sub(r"(\n\s+type:.*)", r"\1\n  " + want, fm, count=1)) + rest
             if new != fct["_raw"] and not DRY:
                 open(os.path.join(MEMORY_DIR, fct["file"]), "w", encoding="utf-8").write(new)
 
