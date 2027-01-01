@@ -3,7 +3,8 @@
 
     python3 services/freshness/test_filename_period.py
 
-logview's incident row serves the first 300 chars of a breach record. statements-halifax's detail
+logview's incident row then served the first 300 chars of a breach record (since i-20261210-201056
+it serves a lane's whole detail, up to 1000: check.py RECORD_MAX). statements-halifax's detail
 led with the tip clause and ran to 319 chars behind a 31-char head, so the interior-gap clause —
 the only evidence in any row that a statement INSIDE the archive was never filed — was cut from
 every served row; and the clauses were joined with breach_message's own ` | `, so the detail|note
@@ -33,7 +34,7 @@ def case(name, got, want):
 HALIFAX = ("2025-01-05 2025-02-03 2025-04-03 2025-05-04 2025-06-03 2025-07-03 2025-08-03 "
            "2025-09-03 2025-10-05 2025-11-03 2025-12-03 2026-01-04 2026-02-03 2026-03-03 "
            "2026-04-05 2026-05-03 2026-06-03 2026-07-05").split()
-ROW = 300          # logview server.py incidents(), `[:300]`
+ROW = 300          # a brevity bound for this lane; logview no longer cuts a detail here
 HOLE = "2025-02-03.pdf -> 2025-04-03.pdf (59 d)"
 
 lanes = json.loads(check.LANES.read_text())

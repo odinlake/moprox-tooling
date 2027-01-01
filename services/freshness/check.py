@@ -293,12 +293,13 @@ def check_filename_period(lane, skips):
              for (a, a_name), (b, b_name) in zip(periods, periods[1:])
              if (b - a) / HOUR > limit and (a_name, b_name) not in declared]
     age = (time.time() - newest) / HOUR
-    # Holes FIRST, then the tip: the incident row serves the record's first 300 chars (see
-    # RECORD_MAX), and the hole is the clause a reader cannot get elsewhere, while "the archive
-    # stopped" is what the tip of every sibling lane says too. With the tip leading and a 71-char
-    # gloss on it, statements-halifax's detail was 319 chars behind a 31-char head and the row cut
-    # the whole hole report, on every record for 64 days (i-20261210-191423). The gloss now lives
-    # in the docstring only. Joined with DETAIL_SEP, never breach_message's ` | `.
+    # Holes FIRST, then the tip: the readers cut from the record's first char (see RECORD_MAX; the
+    # incident row itself cut at 300 when this was ordered), and the hole is the clause a reader
+    # cannot get elsewhere, while "the archive stopped" is what the tip of every sibling lane says
+    # too. With the tip leading and a 71-char gloss on it, statements-halifax's detail was 319
+    # chars behind a 31-char head and the row cut the whole hole report, on every record for 64
+    # days (i-20261210-191423). The gloss now lives in the docstring only. Joined with DETAIL_SEP,
+    # never breach_message's ` | `.
     parts = []
     if holes:
         parts.append(f"{len(holes)} interior gap(s) wider than the same {limit} h limit, each one "
@@ -1078,8 +1079,8 @@ def main():
         elif detail:
             if pause == "ended":
                 # The date only, not the `why`: it is free text of any length (241 chars on
-                # polar) and would push the fold's `; also covers lane ...` past the incident
-                # row's 300-char cut. The why stays in lanes.json (i-20261210-141415).
+                # polar) and would push the fold's `; also covers lane ...` toward the readers'
+                # cuts (see RECORD_MAX). The why stays in lanes.json (i-20261210-141415).
                 detail += f" [expected_stale ended {until}]"
             breached.append((lane, detail))
         else:
@@ -1091,7 +1092,7 @@ def main():
     # pause is raised alone, under its own name, where without the pause it would have been folded
     # away. Its lane note reads a record under its name as "the implying lane did not breach", so
     # the record has to carry the exception itself. In the detail, not the note, and only the
-    # diagnosis: the incident row serves the record's first 300 chars, so what to do about it is
+    # diagnosis: a detail stays short for its readers (see RECORD_MAX), so what to do about it is
     # left to the lane note and lanes.json _doc (i-20261210-141415). The opening words are quoted
     # there, keep them byte-identical. Only when the implier really breached in this run
     # (i-20261210-071131).

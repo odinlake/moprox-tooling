@@ -157,22 +157,54 @@ case("ended pause on polar + technogym breaching: the normal fold, no `raised al
      [("polar", f"polar 344.0 h [expected_stale ended {day(-1)}]"
                 f"; also covers lane technogym-cardio: tg 345.0 h")])
 
-# --- what the incident row shows: logview serves the record's first 300 chars, so the pause
-# --- annotations carry no quoted `why` and the fold stays inside the cut (i-20261210-141415).
-# --- The why is as long as the shipped one on polar; the details are the shipped shapes.
+# --- what the incident row shows. The pause annotations carry no quoted `why`
+# --- (i-20261210-141415), and the row serves the whole detail, fold clause included, up to 1000
+# --- chars (i-20261210-201056). The why is as long as the shipped one on polar; the lanes are a
+# --- live folded pair and their details the live shapes.
+ROW_MSG, LANE_DETAIL_MAX = 300, 1000
+
+
+def incident_row(record):
+    """What logview's incident row serves of a lane-stale record.
+
+    A copy of moprox-homelab services/logview/server.py _row_message(msg, True) and its two
+    constants, which this repo cannot import. Change it only when that changes."""
+    cut = record.find(" | ")
+    end = len(record) if cut < 0 else cut
+    return record[:max(ROW_MSG, min(end, LANE_DETAIL_MAX))]
+
+
+def folded_row(raised_detail):
+    """notifications + amex-alerts-arriving, both breaching past an ended pause, through main().
+    Returns (raised, row, the whole fold clause, length of the record's detail part)."""
+    amex = "newest record carrying data is 1094.8 h old (limit 120 h), at 2026-11-16T21:13:54+00:00"
+    raised, _, _ = run([
+        {"name": "amex-alerts-arriving", "kind": "stub", "implied_by": "notifications",
+         "detail": amex, "expected_stale": pause(-1, LONG_WHY)},
+        {"name": "notifications", "kind": "stub", "detail": raised_detail,
+         "expected_stale": pause(-1, LONG_WHY)}])
+    record = check.breach_message({"name": "notifications", "note": "n " * 400}, raised[0][1])
+    return (raised, incident_row(record), f"; also covers lane amex-alerts-arriving: {amex}{sfx}",
+            record.index(" | "))
+
+
 LONG_WHY = "operator, hints.jsonl: " + "no gym through the house move, back in January. " * 5
 case("the why is as long as the shipped one on polar (241 chars)", len(LONG_WHY) >= 241, True)
-raised, errs, out = run([
-    tg(detail="newest record is 345.0 h old (limit 336 h), at 2026-11-26T09:00:00+00:00",
-       expected_stale=pause(-1, LONG_WHY)),
-    polar(detail="newest record is 344.0 h old (limit 336 h), at 2026-11-26T10:00:00+00:00",
-          expected_stale=pause(-1, LONG_WHY))])
-case("long why, both ended: one raise, on polar", [n for n, _ in raised], ["polar"])
+LIVE = "newest record is 1094.8 h old (limit 24 h), at 2026-11-16T21:14:48+00:00"
+raised, row, clause, width = folded_row(LIVE)
+case("long why, both ended: one raise, on notifications", [n for n, _ in raised],
+     ["notifications"])
 case("long why: the why text is in no raised detail",
      [LONG_WHY in d or LONG_WHY[:40] in d for _, d in raised], [False])
-row = check.breach_message({"name": "polar", "note": "n " * 400}, raised[0][1])[:300]
-case("long why: the first 300 chars of the record show the ended pause and the fold",
-     ("[expected_stale ended" in row, "also covers lane technogym-cardio" in row), (True, True))
+case("long why: the row shows the ended pause and the whole fold clause",
+     (LIVE + sfx in row, clause in row), (True, True))
+
+# --- the same at the widths where the row's two limits bite: `pad` widens the raised lane's own
+# --- detail until the record's detail part is exactly `want` chars.
+for want, whole in [(ROW_MSG + 1, True), (LANE_DETAIL_MAX, True), (LANE_DETAIL_MAX + 1, False)]:
+    _, row, clause, got = folded_row(LIVE + "x" * (want - width))
+    case(f"detail of {want} chars: fold clause {'whole' if whole else 'cut'} in the row, no note",
+         (got, clause in row, " | " in row), (want, whole, False))
 raised, errs, out = run([tg(), polar(expected_stale=pause(30, LONG_WHY))])
 case("long why, raised alone: the suffix is the diagnosis and nothing after the date",
      raised, [("technogym-cardio", "tg 345.0 h" + ALONE)])
