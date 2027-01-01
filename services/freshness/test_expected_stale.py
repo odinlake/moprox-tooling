@@ -9,9 +9,11 @@ of a true and fully explained state, with ~1100 more to come (i-20261208-204200)
 carry `"expected_stale": {"until": "YYYY-MM-DD", "why": "..."}`. Drives the shipped main() over a
 temporary lanes file with a stub kind, and records what would have been raised instead of sending.
 """
+import ast
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -168,10 +170,58 @@ def incident_row(record):
     """What logview's incident row serves of a lane-stale record.
 
     A copy of moprox-homelab services/logview/server.py _row_message(msg, True) and its two
-    constants, which this repo cannot import. Change it only when that changes."""
+    constants. upstream_row() below checks it against that source wherever the repo is readable."""
     cut = record.find(" | ")
     end = len(record) if cut < 0 else cut
     return record[:max(ROW_MSG, min(end, LANE_DETAIL_MAX))]
+
+
+HOMELAB = Path(os.environ.get("MOPROX_HOMELAB") or Path.home() / "projects/moprox-homelab")
+
+
+def upstream_row():
+    """logview's own _row_message, compiled on its own, or None if that repo is not readable here.
+
+    incident_row above is a copy of another repo's function, and "change it only when that changes"
+    is a wish, not a mechanism: the copy modelled a plain 300-char cut for 21 days after the real
+    one stopped doing that, and no test could see it (i-20261210-201056, i-20270101-144210). Where
+    the source IS readable the copy is checked against it instead of trusted. claude-dev has the
+    checkout at the default path; claude-loop does not, but
+    `git clone --depth 1 --filter=blob:none --sparse` reaches it from any host with the deploy key,
+    and MOPROX_HOMELAB points this at such a tree. Only the two constants and the one function are
+    compiled out of the file, so none of the server's imports or module-level work is needed."""
+    src = HOMELAB / "services/logview/server.py"
+    if not src.exists():
+        # run-tests.py counts `SKIP ` lines and reports them per file: a host where this cannot
+        # run is not a host where it was checked.
+        print(f"SKIP incident_row is not checked against the logview source, no {src}")
+        return None
+    wanted = ("ROW_MSG", "LANE_DETAIL_MAX")
+    body = [n for n in ast.parse(src.read_text()).body
+            if (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in wanted)
+            or (isinstance(n, ast.FunctionDef) and n.name == "_row_message")]
+    names = sorted({getattr(n, "name", None) or n.targets[0].id for n in body})
+    # A missing name is a rename or a deletion upstream, which leaves the copy modelling something
+    # that is not there any more — louder than a silent skip, not quieter.
+    case("logview source: the row function and both its constants are still there",
+         names, ["LANE_DETAIL_MAX", "ROW_MSG", "_row_message"])
+    if names != ["LANE_DETAIL_MAX", "ROW_MSG", "_row_message"]:
+        print("SKIP incident_row is not checked against the logview source, see the FAIL above")
+        return None
+    ns = {}
+    exec(compile(ast.Module(body=body, type_ignores=[]), str(src), "exec"), ns)
+    return ns["_row_message"]
+
+
+UPSTREAM = upstream_row()
+if UPSTREAM is not None:
+    # Both limits, both sides of each, the no-note record the docstring calls all detail, and a
+    # record whose note itself contains ` | `.
+    WIDTHS = [0, 1, 299, 300, 301, 999, 1000, 1001, 2000]
+    RECORDS = (["d" * w + " | " + "n" * 500 for w in WIDTHS] + ["d" * w for w in WIDTHS]
+               + ["", " | n", "d" * 400 + " | n | n"])
+    case("incident_row matches the logview source on every width",
+         [len(r) for r in RECORDS if incident_row(r) != UPSTREAM(r, True)], [])
 
 
 def folded_row(raised_detail):
