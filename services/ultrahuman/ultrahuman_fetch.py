@@ -398,6 +398,20 @@ def has_measurement(payload):
     only if some bin carries a non-zero sample. Measured 2026-10-15 over all 209 archived payloads:
     `steps` is the only metric that ever arrives all-zero (15 days), so this costs hr/hrv/temp no
     verdict, and the 10 all-zero-steps days that did sample still certify on hr or temp.
+
+    The SCALAR arm below is held to the same rule, and was not. A metric object may carry a whole-day
+    `value` instead of a grid, and `value is not None` accepted a scalar 0 as proof the ring
+    reported — the defect above, one field over, in the arm that runs FIRST and returns before any
+    bin is looked at. This costs no archived verdict: over all 287 payloads to 2027-01-01 none of
+    these four metrics has ever carried a scalar at all (`value` is None on 287/287 for each). But
+    the shape is this API's, not a hypothetical: 9 of the 16 metrics carry a scalar and three of them
+    arrive as 0 — active_minutes on 124 days, weekly_active_minutes on 32, inactive_time on 23. And
+    active_minutes is the precedent that settles how to read one: it was dropped from the freshness
+    lane's `require` in 8b296af for certifying days that hold no measurement, with a value of exactly
+    0 (moprox-memory/ultrahuman-active-minutes-certifies-empty-days). A scalar 0 from this vendor is
+    what a dead day looks like, so the day one of these four gains a day total is the day the five
+    sealed days come back. Same hygiene as temp_points in scalars(), and the same rule: a non-numeric
+    scalar is not a reading either, because "present" was never the test.
     """
     by = {m.get("type"): m.get("object") for m in
           (payload.get("data") or {}).get("metric_data") or []}
@@ -405,7 +419,8 @@ def has_measurement(payload):
         o = by.get(k)
         if not isinstance(o, dict):
             continue
-        if o.get("value") is not None:
+        scalar = o.get("value")
+        if isinstance(scalar, (int, float)) and scalar != 0:
             return True
         for v in o.get("values") or []:
             x = v.get("value") if isinstance(v, dict) else v
