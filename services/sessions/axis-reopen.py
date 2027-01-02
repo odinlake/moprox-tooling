@@ -148,7 +148,11 @@ def check():
     cutoff = time.time() - RECENT_DAYS * 86400
     done = reopened()
     lost = sorted((c for c in old.get("chats", []) if c["sid"] not in done), key=lambda c: -c["last"])
-    todo = [c for c in lost if c["last"] >= cutoff][:MAX_OPEN]
+    # MAX_OPEN bounds the claude processes alive at once, so the chats a previous environment change
+    # reopened take their seats: they run until `reap` (IDLE_DAYS), outside the Axis server, and so
+    # are not in the snapshot this event reads. Without this, a second change inside those days
+    # starts MAX_OPEN more on top of them. What is left over is reported as before.
+    todo = [c for c in lost if c["last"] >= cutoff][:max(0, MAX_OPEN - len(done))]
     opened, failed = [], []
     for c in todo:
         try:
