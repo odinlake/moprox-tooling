@@ -38,8 +38,16 @@ def ts(iso):
 
 
 def read_new(src, seen):
-    out = []
-    for n, line in enumerate(src.read_text().splitlines(), 1):
+    """Samples of APP in `src` not already in `seen`. Malformed lines are reported, not fatal.
+
+    ONE report for the file, not one per line, and the denominator is THIS app's lines -- see
+    steps.py read_new(), which had the same head and the same two holes: a line number in the
+    context string gives every bad line its own aggregator, so `ALL n of n records unusable` cannot
+    be reached at any n and the reason dedup never applies. `mine` excludes a notification that
+    merely quotes the app id, which is inside the try and is not a record of this loop."""
+    out, mine = [], 0
+    skips = errlog.Skips(f"bp.py: unreadable {APP} line in {src}")
+    for line in src.read_text().splitlines():
         if APP not in line:
             continue
         try:
@@ -50,14 +58,16 @@ def read_new(src, seen):
             k = (t["entity"], round(ts(t["last_updated"]), 3))
             v = float(t["state"])
         except Exception as exc:  # one bad line must not stop the lane, but it must be seen
-            errlog.skip(f"bp.py: unreadable {APP} line {n} in {src}", exc)
+            skips.add(exc)
             continue
+        mine += 1
         if k in seen:
             continue
         seen.add(k)
         out.append({"entity": t["entity"], "value": v, "last_updated": t["last_updated"],
                     "unit": (t.get("attributes") or {}).get("unit_of_measurement"),
                     "reported": e.get("ts")})
+    skips.report(total=mine + skips.n)      # silent when nothing was skipped
     return out
 
 

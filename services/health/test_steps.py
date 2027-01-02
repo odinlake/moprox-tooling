@@ -33,6 +33,50 @@ def test_read_and_daily():
         assert again == []
 
 
+def bad_line(app="moprox.steps"):
+    """An APP line the parser cannot read: `text` is not JSON (a truncated mirror write)."""
+    return json.dumps({"ts": "2026-12-20T09:00:00+00:00", "app": app, "text": "<<truncated"})
+
+
+def reports(src, seen=None):
+    """(rows, bad, the errlog lines read_new emitted) — one report per run, or none."""
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        got, bad = steps.read_new(src, set() if seen is None else seen)
+    return got, bad, buf.getvalue().splitlines()
+
+
+def test_bad_lines_report_once():
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "notif.jsonl"
+        src.write_text("\n".join([bad_line()] * 4 + [line("2026-12-20T10:00:00+00:00", 10)]) + "\n")
+        got, bad, out = reports(src)
+        assert (bad, len(got)) == (4, 1), (bad, got)
+        # ONE line for the run, not one per bad line, and the fraction is of this app's lines only
+        assert len(out) == 1 and out[0].startswith("<4>") and "4 of 5" in out[0], out
+
+
+def test_whole_channel_unreadable_reaches_err():
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "notif.jsonl"
+        src.write_text("\n".join(
+            [bad_line()] * 3
+            # neither of these is a record of this loop, and neither may dilute the denominator:
+            + [json.dumps({"app": "com.whatsapp", "text": "moprox.steps in a message body"})]
+            + [line("2026-12-20T10:00:00+00:00", 10, app="moprox.ha-probe")]) + "\n")
+        got, bad, out = reports(src)
+        assert (bad, got) == (3, []), (bad, got)
+        assert len(out) == 1 and out[0].startswith("<3>") and "ALL 3 of 3" in out[0], out
+
+
+def test_clean_file_says_nothing():
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "notif.jsonl"
+        src.write_text(line("2026-12-20T10:00:00+00:00", 10) + "\n")
+        assert reports(src)[2] == []
+
+
 def test_bst_day_boundary():
     # 23:30 UTC in July is 00:30 BST: the reading belongs to the next London day.
     s = {"last_updated": "2026-07-01T23:30:00+00:00", "steps": 10, "distance": None,
@@ -109,4 +153,7 @@ def test_statistics_row_carries_companions():
 
 
 if __name__ == "__main__":
-    test_read_and_daily(); test_bst_day_boundary(); test_backfill(); test_repeats_are_not_reports(); test_early_stop_is_partial(); test_statistics_row_carries_companions(); print("ok")
+    test_read_and_daily(); test_bad_lines_report_once(); test_whole_channel_unreadable_reaches_err()
+    test_clean_file_says_nothing(); test_bst_day_boundary(); test_backfill()
+    test_repeats_are_not_reports(); test_early_stop_is_partial()
+    test_statistics_row_carries_companions(); print("ok")

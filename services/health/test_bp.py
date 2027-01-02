@@ -28,5 +28,27 @@ def test_pairs_and_replays():
         assert [(x["systolic"], x["diastolic"], x["unit"]) for x in r] == [(128, 82, "mmHg"), (121, 82, "mmHg")], r
 
 
+def test_bad_lines_report_once_and_all_bad_is_err():
+    import contextlib, io
+
+    def run(text):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "n.jsonl"
+            src.write_text(text)
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                got = bp.read_new(src, set())
+            return got, buf.getvalue().splitlines()
+
+    bad = json.dumps({"ts": "2026-12-20T09:00:00+00:00", "app": "moprox.bp", "text": "<<truncated"})
+    got, out = run("\n".join([bad] * 4 + [line(S, 128, "2026-12-20T10:00:00+00:00")]) + "\n")
+    # ONE line for the run, not one per bad line, and the fraction is of this app's lines only
+    assert len(got) == 1 and len(out) == 1 and out[0].startswith("<4>") and "4 of 5" in out[0], out
+    # a notification that merely quotes the app id is not a record of this loop, so 3 of 3 is ALL
+    got, out = run("\n".join([bad] * 3 + [json.dumps({"app": "com.whatsapp", "text": "moprox.bp"})]) + "\n")
+    assert got == [] and len(out) == 1 and out[0].startswith("<3>") and "ALL 3 of 3" in out[0], out
+    assert run(line(S, 128, "2026-12-20T10:00:00+00:00") + "\n")[1] == []
+
+
 if __name__ == "__main__":
-    test_pairs_and_replays(); print("ok")
+    test_pairs_and_replays(); test_bad_lines_report_once_and_all_bad_is_err(); print("ok")

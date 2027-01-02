@@ -62,9 +62,23 @@ def key(iso):
 
 
 def read_new(src, seen):
-    """Samples in `src` whose last_updated is not in `seen`. Malformed lines are reported, not fatal."""
-    out, bad = [], 0
-    for n, line in enumerate(src.read_text().splitlines(), 1):
+    """Samples in `src` whose last_updated is not in `seen`. Malformed lines are reported, not fatal.
+
+    ONE report for the file, not one per line. errlog keys its aggregator on the CONTEXT string, so
+    the line number this head used to carry gave every bad line an aggregator of its own: N copies
+    of `skipped 1 unusable record(s)`, the reason dedup defeated, and `ALL n of n records unusable`
+    -- the only thing that tells a stray corrupt line from a channel this lane can no longer read at
+    all -- unreachable at any n, because that branch needs n >= total and each aggregator held n=1
+    with total unset. The locator goes with it, which is the price: the reason is the actionable
+    half and the count reaches stdout as `bad=`.
+
+    The denominator is THIS app's lines. Every other line of the shared mirror is skipped before the
+    try and was never a record of this loop; counted against all of them (5.5k notifications) a
+    wholly unreadable steps channel would still read as a warning. `mine` excludes a notification
+    that merely quotes the app id, so the fraction is of lines that really are ours."""
+    out, bad, mine = [], 0, 0
+    skips = errlog.Skips(f"steps.py: unreadable {APP} line in {src}")
+    for line in src.read_text().splitlines():
         if APP not in line:
             continue
         try:
@@ -77,8 +91,9 @@ def read_new(src, seen):
             dt.datetime.fromisoformat(lu)
         except Exception as exc:  # one bad line must not stop the lane, but it must be seen
             bad += 1
-            errlog.skip(f"steps.py: unreadable {APP} line {n} in {src}", exc)
+            skips.add(exc)
             continue
+        mine += 1
         if steps is None or key(lu) in seen:
             continue
         seen.add(key(lu))
@@ -94,6 +109,7 @@ def read_new(src, seen):
             "update_trigger": t.get("update_trigger"),
             "attributes": t.get("attributes") or {},
         })
+    skips.report(total=mine + bad)      # silent when nothing was skipped
     return out, bad
 
 
